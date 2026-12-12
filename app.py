@@ -11,6 +11,7 @@ Architecture:
 import base64
 import json
 import os
+import re
 from pathlib import Path
 
 import streamlit as st
@@ -115,7 +116,7 @@ CHAT_SECTION = f"""
 .chatClose{{
   position:absolute;right:12px;top:10px;background:none;
   border:none;font-size:24px;cursor:pointer;color:#fff;
-  line-height:1;z-index:2;
+  line-height:1;z-index:10;
 }}
 .chatClose:hover{{color:#c8102e}}
 .chatHeader{{
@@ -317,7 +318,49 @@ CHAT_SECTION = f"""
 
 # === Build the modified HTML and write to a file ===
 modified = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
-modified = modified.replace("</body>", CHAT_SECTION + "\n</body>", 1)
+
+# Remove original #aiFab/#aiPanel chat UI (we inject our own)
+modified = re.sub(r'<style>\s*#aiFab\b[\s\S]*?</style>', '', modified)
+modified = re.sub(r'<button id="aiFab"[\s\S]*?</aside>', '', modified)
+modified = re.sub(r"<script>\(function\(\)\{var f=document\.getElementById\('aiFab'[\s\S]*?</script>", '', modified)
+
+# Fix intro overlay: don't re-show after dismissed
+modified = modified.replace(
+    "if(location.hash!=='#find')show();",
+    "if(location.hash!=='#find'&&!localStorage.getItem('introSeen'))show();"
+)
+modified = modified.replace(
+    "sessionStorage.setItem('introSeen','1')",
+    "localStorage.setItem('introSeen','1')"
+)
+
+# Add nav link scroll fix + intro auto-dismiss safety
+NAV_FIX_JS = """
+<script>
+(function(){
+  document.querySelectorAll('a[href^="#"]').forEach(function(a){
+    a.addEventListener('click',function(e){
+      var id=a.getAttribute('href').slice(1);
+      var el=document.getElementById(id);
+      if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'});}
+    });
+  });
+  var intro=document.getElementById('intro');
+  if(intro&&!intro.hidden){
+    setTimeout(function(){
+      if(intro&&!intro.hidden){
+        intro.hidden=true;
+        document.documentElement.style.overflow='';
+        document.querySelectorAll('section,header,nav,footer').forEach(function(el){el.inert=false;});
+        try{localStorage.setItem('introSeen','1')}catch(e){}
+      }
+    },8000);
+  }
+})();
+</script>
+"""
+
+modified = modified.replace("</body>", NAV_FIX_JS + CHAT_SECTION + "\n</body>", 1)
 APP_PAGE.write_text(modified, encoding="utf-8")
 
 # === Render the page via st.iframe with a file path ===
