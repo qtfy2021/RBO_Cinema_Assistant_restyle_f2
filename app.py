@@ -353,15 +353,15 @@ NAV_FIX_JS = """
   document.querySelectorAll('a[data-storybook]').forEach(function(a){
     a.addEventListener('click',function(e){
       e.preventDefault();
-      var tpl=document.getElementById('storybook-template');
-      if(!tpl) return;
-      var content=tpl.textContent.replace(/<\\\/script>/g,'</script>');
+      var b64div=document.getElementById('storybook-b64');
+      if(!b64div) return;
+      var b64=b64div.textContent;
       var overlay=document.createElement('div');
       overlay.id='storybook-overlay';
       overlay.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;z-index:99999;background:#000;';
       var frame=document.createElement('iframe');
       frame.style.cssText='width:100%;height:100%;border:none;';
-      frame.srcdoc=content;
+      frame.src='data:text/html;base64,'+b64;
       overlay.appendChild(frame);
       var backBtn=document.createElement('button');
       backBtn.innerHTML='&larr; Back to Guide';
@@ -377,11 +377,10 @@ NAV_FIX_JS = """
 </script>
 """
 
-# Embed storybook HTML content as a template for overlay display (no rerun)
+# Embed storybook HTML as base64 in a hidden div for overlay display (no rerun)
 storybook_raw = STORYBOOK_SRC.read_text(encoding="utf-8")
-# Escape </script> inside storybook content to avoid breaking the template tag
-storybook_escaped = storybook_raw.replace("</script>", "<\\/script>")
-STORYBOOK_TEMPLATE = f'<script type="text/template" id="storybook-template">{storybook_escaped}</script>'
+storybook_b64 = base64.b64encode(storybook_raw.encode()).decode()
+STORYBOOK_TEMPLATE = f'<div id="storybook-b64" style="display:none">{storybook_b64}</div>'
 
 modified = modified.replace("</body>", NAV_FIX_JS + CHAT_SECTION + STORYBOOK_TEMPLATE + "\n</body>", 1)
 APP_PAGE.write_text(modified, encoding="utf-8")
