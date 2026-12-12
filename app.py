@@ -43,6 +43,7 @@ USER_B64 = base64.b64encode((ASSETS / "user.png").read_bytes()).decode()
 
 MOBILE_CSS = r"""
 #intro{z-index:50}
+.ctrl{bottom:64px !important}
 @media (max-width:768px){
   html{scroll-padding-top:56px}
   body{-webkit-text-size-adjust:100%;padding-bottom:env(safe-area-inset-bottom);min-width:0 !important}
@@ -100,7 +101,7 @@ CHAT_SECTION = f"""
 <!-- ===== Chat UI ===== -->
 <style>
 #askGuideBtn{{
-  position:fixed;right:18px;bottom:18px;z-index:9998;
+
   display:flex;align-items:center;gap:8px;
   background:#000;color:#fff;border:1px solid #fff;
   border-radius:999px;padding:8px 16px 8px 8px;
@@ -211,6 +212,12 @@ CHAT_SECTION = f"""
   const chatBody=document.getElementById('chatBody');
   const chatInput=document.getElementById('chatInput');
   const sendBtn=document.getElementById('chatSendBtn');
+
+  // Move askGuideBtn into .ctrl container (same row as Replay/Music/Motion)
+  var ctrl=document.querySelector('.ctrl');
+  if(ctrl && askBtn && askBtn.parentNode!==ctrl){{
+    ctrl.appendChild(askBtn);
+  }}
 
   askBtn.addEventListener('click',function(){{
     panel.classList.add('open');
