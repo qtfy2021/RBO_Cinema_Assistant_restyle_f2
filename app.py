@@ -100,14 +100,19 @@ CHAT_SECTION = f"""
 <!-- ===== Chat UI ===== -->
 <style>
 #askGuideBtn{{
-  position:fixed;right:24px;bottom:24px;z-index:9998;
-  display:inline-block;background:#c8102e;color:#fff;
-  border:1px solid #c8102e;padding:15px 30px;font-weight:600;
-  font-size:15px;cursor:pointer;text-decoration:none;
-  font-family:'Inter',Helvetica,Arial,sans-serif;
-  box-shadow:0 4px 12px rgba(0,0,0,.3);
+  position:fixed;right:18px;bottom:18px;z-index:9998;
+  display:flex;align-items:center;gap:8px;
+  background:#000;color:#fff;border:1px solid #fff;
+  border-radius:999px;padding:8px 16px 8px 8px;
+  font:600 14px/1 'Inter',Arial,sans-serif;
+  cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.35);
 }}
-#askGuideBtn:hover{{background:#9e0b23;border-color:#9e0b23}}
+#askGuideBtn:hover{{background:#c8102e}}
+#askGuideBtn i{{
+  width:30px;height:30px;border-radius:50%;background:#c8102e;
+  display:grid;place-items:center;
+}}
+#askGuideBtn:hover i{{background:#000}}
 #askGuideBtn.hidden{{display:none}}
 
 #chatPanel{{
@@ -175,7 +180,7 @@ CHAT_SECTION = f"""
 }}
 </style>
 
-<button id="askGuideBtn">Ask the Guide</button>
+<button id="askGuideBtn"><i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></i>Ask the Guide</button>
 <div id="chatPanel">
   <div class="chatHeader">
     <img src="data:image/png;base64,{BOT_B64}" alt="">
