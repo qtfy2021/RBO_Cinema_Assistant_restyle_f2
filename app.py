@@ -329,15 +329,7 @@ modified = modified.replace(
     'href="#" data-storybook="1"'
 )
 
-# Fix intro overlay: don't re-show after dismissed
-modified = modified.replace(
-    "if(location.hash!=='#find')show();",
-    "if(location.hash!=='#find'&&!localStorage.getItem('introSeen'))show();"
-)
-modified = modified.replace(
-    "sessionStorage.setItem('introSeen','1')",
-    "localStorage.setItem('introSeen','1')"
-)
+# Let intro show normally — original JS handles show/hide logic
 
 # Add nav link scroll fix + storybook overlay (no Streamlit rerun)
 NAV_FIX_JS = """
@@ -353,15 +345,15 @@ NAV_FIX_JS = """
   document.querySelectorAll('a[data-storybook]').forEach(function(a){
     a.addEventListener('click',function(e){
       e.preventDefault();
-      var b64div=document.getElementById('storybook-b64');
-      if(!b64div) return;
-      var b64=b64div.textContent;
+      var ta=document.getElementById('storybook-content');
+      if(!ta) return;
+      var content=ta.value;
       var overlay=document.createElement('div');
       overlay.id='storybook-overlay';
       overlay.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;z-index:99999;background:#000;';
       var frame=document.createElement('iframe');
       frame.style.cssText='width:100%;height:100%;border:none;';
-      frame.src='data:text/html;base64,'+b64;
+      frame.srcdoc=content;
       overlay.appendChild(frame);
       var backBtn=document.createElement('button');
       backBtn.innerHTML='&larr; Back to Guide';
@@ -377,10 +369,12 @@ NAV_FIX_JS = """
 </script>
 """
 
-# Embed storybook HTML as base64 in a hidden div for overlay display (no rerun)
+# Embed storybook HTML in a hidden textarea for overlay display (no rerun)
+# textarea content is not parsed as HTML, so </script> inside is safe
 storybook_raw = STORYBOOK_SRC.read_text(encoding="utf-8")
-storybook_b64 = base64.b64encode(storybook_raw.encode()).decode()
-STORYBOOK_TEMPLATE = f'<div id="storybook-b64" style="display:none">{storybook_b64}</div>'
+# Escape </textarea> to avoid breaking the textarea tag
+storybook_escaped = storybook_raw.replace("</textarea>", "&lt;/textarea&gt;")
+STORYBOOK_TEMPLATE = f'<textarea id="storybook-content" style="display:none">{storybook_escaped}</textarea>'
 
 modified = modified.replace("</body>", NAV_FIX_JS + CHAT_SECTION + STORYBOOK_TEMPLATE + "\n</body>", 1)
 APP_PAGE.write_text(modified, encoding="utf-8")
