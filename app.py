@@ -355,12 +355,13 @@ NAV_FIX_JS = """
       e.preventDefault();
       var tpl=document.getElementById('storybook-template');
       if(!tpl) return;
+      var content=tpl.textContent.replace(/<\\\/script>/g,'</script>');
       var overlay=document.createElement('div');
       overlay.id='storybook-overlay';
       overlay.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;z-index:99999;background:#000;';
       var frame=document.createElement('iframe');
       frame.style.cssText='width:100%;height:100%;border:none;';
-      frame.srcdoc=tpl.textContent;
+      frame.srcdoc=content;
       overlay.appendChild(frame);
       var backBtn=document.createElement('button');
       backBtn.innerHTML='&larr; Back to Guide';
