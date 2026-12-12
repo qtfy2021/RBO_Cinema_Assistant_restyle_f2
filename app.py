@@ -1,19 +1,23 @@
-"""Streamlit entry point: a compact RBO Cinema Guide chat, sized to sit in a popup."""
+"""Streamlit app: RBO Cinema Guide — full HTML page with collapsible chat sidebar.
+
+Reads the desktop HTML at runtime, injects mobile-responsive CSS (@media query),
+a right-side auto-hiding chat sidebar with bot/user avatars, and device auto-detection.
+The entire page is rendered via st.components.v1.html so the original HTML visuals
+(WebGL depth, snow, curtain intro, booking flow) are preserved exactly.
+Chat uses JS fetch to call the GLM API directly from the iframe.
+"""
 import base64
 import os
 from pathlib import Path
 
 import streamlit as st
+import streamlit.components.v1 as components
 
-import service
-import chat_storage
+BASE = Path(__file__).parent
+ASSETS = BASE / "assets"
 
-ASSETS = Path(__file__).parent / "assets"
-BOT_AVATAR = str(ASSETS / "bot.png")
-USER_AVATAR = str(ASSETS / "user.png")
-
-st.set_page_config(page_title="RBO Cinema Guide", page_icon="🎭", layout="centered",
-                   initial_sidebar_state="collapsed")
+st.set_page_config(page_title="RBO Cinema Guide", page_icon="🎭", layout="wide",
+               initial_sidebar_state="collapsed")
 
 api_key = os.environ.get("ZHIPU_API_KEY")
 if not api_key:
@@ -22,115 +26,239 @@ if not api_key:
     except FileNotFoundError:
         api_key = None
 
-# ---- Session state
-if "current_session_id" not in st.session_state:
-    st.session_state.current_session_id = chat_storage.create_session()
-if "history" not in st.session_state:
-    saved = chat_storage.load_session(st.session_state.current_session_id)
-    st.session_state.history = saved["messages"] if saved else []
-if "trace" not in st.session_state:
-    st.session_state.trace = []
+desktop_html = (BASE / "nutcracker-cinema-desktop.html").read_text(encoding="utf-8")
 
-WELCOME = """Hi, I'm the RBO Cinema Guide, an AI assistant that recommends productions showing in cinemas \
-and finds screenings near you. I can't book tickets, but I'll link you to the cinema.
+BOT_B64 = base64.b64encode((ASSETS / "bot.png").read_bytes()).decode()
+USER_B64 = base64.b64encode((ASSETS / "user.png").read_bytes()).decode()
 
-Try asking:
-- Which production suits me? (first ballet, family outing, opera...)
-- How long is it, or how does it differ from another?
-- Where can I watch it? (your town, date and group size)"""
+MOBILE_CSS = """
+@media (max-width:768px){
+  html{scroll-padding-top:56px}
+  body{-webkit-text-size-adjust:100%;padding-bottom:env(safe-area-inset-bottom);min-width:0 !important}
+  .wrap{padding:0 20px !important}section{padding:56px 0 !important}
+  h2{font-size:34px !important}h3{font-size:22px !important}
+  .proto{font-size:10px;line-height:1.4;padding:5px 12px}
+  nav .wrap{height:52px;gap:22px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;padding:0 16px !important}
+  nav b{font-size:17px;margin-right:0}nav a{font-size:14px}
+  .hero{height:calc(100svh - 80px);min-height:560px;max-height:none}
+  .hero img,#depth{left:0;right:auto;width:100%;height:calc(100% - 212px);
+    -webkit-mask-image:linear-gradient(#000 82%,transparent);
+    mask-image:linear-gradient(#000 82%,transparent)}
+  .hero img{object-position:50% 100%}
+  .hero .text{left:20px;right:20px;bottom:18px;width:auto;text-align:center}
+  .hero h1{font-size:clamp(38px,12vw,56px);white-space:nowrap}.hero h1 br{display:none}
+  .hero .slogan{font-size:17px;line-height:1.45;margin:10px 0 16px}.hero .sub{display:none}
+  .actions{align-items:stretch;gap:8px}.actions .btn{padding:12px}
+  .ctrl{position:absolute;right:10px;top:10px;bottom:auto;gap:6px;z-index:5}
+  .ctrl button{padding:7px 10px;font-size:11px;background:rgba(0,0,0,.6);border-color:rgba(255,255,255,.5)}
+  .facts .wrap{grid-template-columns:1fr 1fr;gap:12px;font-size:15px;padding-top:18px;padding-bottom:18px}
+  .tabs{gap:24px}
+  .search{grid-template-columns:1fr;gap:12px}.search .btn{height:52px}
+  .search label+label select{border-left:1px solid #000}
+  input[type=text],select{font-size:16px}
+  .chips{gap:4px 16px;margin-bottom:24px}.chips button{padding:6px 0}
+  .venue{grid-template-columns:1fr;gap:14px;padding:22px 0}
+  .times{gap:8px}.times button{padding:10px;font-size:13px}.times span{font-size:19px}
+  .split,.why,.eps{grid-template-columns:1fr;gap:32px}
+  .split figure img{aspect-ratio:1}
+  .beats li{grid-template-columns:1fr;gap:6px}
+  .timing{margin-top:40px;font-size:11px}.timing div{padding:10px 4px;min-width:0}
+  .share .tag{font-size:clamp(28px,8.6vw,54px)}
+  footer{padding-bottom:104px}
+  dialog{width:calc(100vw - 24px);max-height:90svh;padding:24px 20px}
+  #intro .gate{padding:0 24px}#intro .gate h2{font-size:clamp(40px,12.5vw,60px)}
+  #intro .gate p{font-size:18px}
+  #intro .skip{right:16px;top:calc(14px + env(safe-area-inset-top))}
+  .bookbar{position:fixed;left:0;right:0;bottom:0;z-index:25;background:#000;
+    padding:10px 16px calc(10px + env(safe-area-inset-bottom));
+    transform:translateY(100%);transition:transform .3s;visibility:hidden}
+  .bookbar.show{transform:none;visibility:visible}.bookbar .btn{display:block;text-align:center;padding:13px}
+  .split figure img{object-position:48% 50%}
+}
+"""
 
-
-def b64(path):
-    return base64.b64encode(Path(path).read_bytes()).decode()
-
-
-BG = b64(ASSETS / "chat_bg.svg")
-BOT_B64 = b64(BOT_AVATAR)
-
-CSS = """
+CHAT_HTML = f"""
+<!-- Chat Sidebar -->
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Lora:wght@500;600&display=swap');
-:root{--ink:#000;--paper:#fff;--grey:#f2f1ef;--red:#c8102e;
-      --serif:'Lora',Georgia,serif;--sans:'Inter',Helvetica,Arial,sans-serif}
-
-/* Strip Streamlit chrome so the page reads as one small chat panel */
-#MainMenu,footer,header[data-testid="stHeader"],[data-testid="stToolbar"],
-[data-testid="stDecoration"],[data-testid="stSidebar"],[data-testid="collapsedControl"],
-[data-testid="stSidebarCollapsedControl"]{display:none !important}
-.stApp{background:var(--paper)}
-html,body,.stApp{font-family:var(--sans);color:var(--ink)}
-
-/* Panel width: under half of a desktop screen */
-[data-testid="stMainBlockContainer"],.block-container{
-  max-width:440px !important;padding:0 0 5.5rem 0 !important;gap:0 !important}
-[data-testid="stBottomBlockContainer"]{
-  max-width:440px !important;padding:.7rem .9rem .9rem !important;background:var(--paper)}
-[data-testid="stBottom"]>div{background:var(--paper)}
-
-/* Slim title bar */
-.rbo-bar{display:flex;align-items:center;gap:.65rem;background:var(--ink);color:#fff;padding:.65rem .9rem}
-.rbo-bar img{width:34px;height:34px;border-radius:50%;display:block}
-.rbo-bar b{font:600 1rem/1.1 var(--serif);display:block}
-.rbo-bar span{font:400 .72rem/1.2 var(--sans);color:#cfcac6}
-
-/* Chat area with the cinema and Christmas backdrop */
-[data-testid="stVerticalBlockBorderWrapper"]:has([data-testid="stChatMessage"]){
-  border:0 !important;border-radius:0;padding:.4rem .8rem .6rem;
-  background:#14090e url("data:image/svg+xml;base64,__BG__") center/cover no-repeat}
-
-/* Messages as round-avatar bubbles; user on the right */
-[data-testid="stChatMessage"]{background:transparent !important;border:0;padding:.3rem 0;
-  gap:.55rem;align-items:flex-end}
-[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]){flex-direction:row-reverse}
-[data-testid^="stChatMessageAvatar"]{width:34px;height:34px;min-width:34px;border-radius:50% !important;
-  overflow:hidden;background:#fff}
-[data-testid^="stChatMessageAvatar"] img{width:100%;height:100%;border-radius:50%;object-fit:cover}
-[data-testid="stChatMessageContent"]{flex:0 1 auto;max-width:80%;background:var(--paper);color:var(--ink);
-  border-radius:14px 14px 14px 4px;padding:.6rem .8rem;box-shadow:0 1px 3px rgba(0,0,0,.35)}
-[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) [data-testid="stChatMessageContent"]{
-  background:var(--red);color:#fff;border-radius:14px 14px 4px 14px}
-[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) *{color:#fff}
-[data-testid="stChatMessageContent"] p,[data-testid="stChatMessageContent"] li{
-  font:400 .9rem/1.5 var(--sans);margin:0 0 .35rem}
-[data-testid="stChatMessageContent"] ul{margin:.2rem 0 0;padding-left:1.1rem}
-[data-testid="stChatMessageContent"] a{color:var(--red);text-decoration:underline}
-[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) a{color:#fff}
-
-/* Input */
-[data-testid="stChatInput"]{border:1px solid #1a1a1a;border-radius:10px;background:var(--paper);box-shadow:none}
-[data-testid="stChatInput"] textarea{font:400 .9rem/1.4 var(--sans);color:var(--ink)}
-[data-testid="stChatInput"]:focus-within{border-color:var(--red);box-shadow:none}
-[data-testid="stChatInput"] button{background:var(--red);color:#fff;border-radius:50%}
-[data-testid="stChatInput"] button:hover{background:var(--ink)}
+#chatSidebar{{
+  position:fixed;right:0;top:0;height:100vh;width:380px;
+  background:#fff;transform:translateX(100%);
+  transition:transform .3s ease;z-index:9999;
+  box-shadow:-2px 0 12px rgba(0,0,0,.25);
+  display:flex;flex-direction:column;
+  font-family:'Inter',Helvetica,Arial,sans-serif;
+}}
+#chatSidebar.open{{transform:translateX(0)}}
+#chatToggle{{
+  position:fixed;right:0;top:50%;transform:translateY(-50%);
+  z-index:10000;background:#c8102e;color:#fff;border:none;
+  padding:14px 10px;cursor:pointer;
+  writing-mode:vertical-rl;text-orientation:mixed;
+  font-size:14px;font-weight:600;border-radius:8px 0 0 8px;
+  font-family:'Inter',Helvetica,Arial,sans-serif;
+}}
+#chatToggle:hover{{background:#9e0b23}}
+.chatClose{{
+  position:absolute;right:12px;top:10px;background:none;
+  border:none;font-size:24px;cursor:pointer;color:#000;line-height:1;z-index:2;
+}}
+.chatHeader{{
+  background:#000;color:#fff;padding:14px 16px;
+  display:flex;align-items:center;gap:10px;
+}}
+.chatHeader img{{width:34px;height:34px;border-radius:50%}}
+.chatHeader b{{font-family:'Lora',Georgia,serif;font-size:1rem;display:block}}
+.chatHeader span{{font-size:.72rem;color:#cfcac6}}
+.chatBody{{
+  flex:1;overflow-y:auto;padding:12px;
+  background:#14090e;
+}}
+.chatMsg{{
+  display:flex;gap:.55rem;align-items:flex-end;margin:.3rem 0;
+}}
+.chatMsg.user{{flex-direction:row-reverse}}
+.chatMsg .avatar{{
+  width:34px;height:34px;min-width:34px;border-radius:50%;
+  overflow:hidden;background:#fff;
+}}
+.chatMsg .avatar img{{width:100%;height:100%;border-radius:50%;object-fit:cover}}
+.chatMsg .bubble{{
+  flex:0 1 auto;max-width:80%;background:#fff;color:#000;
+  border-radius:14px 14px 14px 4px;padding:.6rem .8rem;
+  box-shadow:0 1px 3px rgba(0,0,0,.35);
+  font-size:.9rem;line-height:1.5;
+}}
+.chatMsg.user .bubble{{
+  background:#c8102e;color:#fff;border-radius:14px 14px 4px 14px;
+}}
+.chatMsg.user .bubble *{{color:#fff}}
+.chatMsg .bubble a{{color:#c8102e;text-decoration:underline}}
+.chatMsg.user .bubble a{{color:#fff}}
+.chatInputArea{{
+  padding:10px 12px;border-top:1px solid #d6d3d0;background:#fff;
+}}
+.chatInputRow{{display:flex;gap:8px}}
+.chatInputRow input{{
+  flex:1;padding:10px 12px;border:1px solid #000;border-radius:10px;
+  font-size:.9rem;font-family:'Inter',sans-serif;
+}}
+.chatInputRow input:focus{{outline:none;border-color:#c8102e}}
+.chatSendBtn{{
+  background:#c8102e;color:#fff;border:none;border-radius:50%;
+  width:40px;height:40px;cursor:pointer;font-size:18px;
+  display:flex;align-items:center;justify-content:center;
+}}
+.chatSendBtn:hover{{background:#000}}
+.chatSendBtn:disabled{{opacity:.4;cursor:not-allowed}}
+.chatTyping{{
+  font-size:.8rem;color:#aaa;padding:.3rem .8rem;font-style:italic;
+}}
+@media (max-width:768px){{
+  #chatSidebar{{width:100vw}}
+  #chatToggle{{padding:10px 8px;font-size:12px}}
+}}
 </style>
-""".replace("__BG__", BG)
-st.markdown(CSS, unsafe_allow_html=True)
 
-st.markdown(f"""<div class="rbo-bar"><img src="data:image/png;base64,{BOT_B64}" alt="">
-<div><b>RBO Cinema Guide</b><span>AI assistant</span></div></div>""", unsafe_allow_html=True)
+<div id="chatSidebar">
+  <button class="chatClose" id="chatCloseBtn" aria-label="Close chat">&times;</button>
+  <div class="chatHeader">
+    <img src="data:image/png;base64,{BOT_B64}" alt="">
+    <div><b>RBO Cinema Guide</b><span>AI assistant</span></div>
+  </div>
+  <div class="chatBody" id="chatBody">
+    <div class="chatMsg assistant">
+      <div class="avatar"><img src="data:image/png;base64,{BOT_B64}" alt=""></div>
+      <div class="bubble">Hi, I'm the RBO Cinema Guide, an AI assistant that recommends productions showing in cinemas and finds screenings near you. I can't book tickets, but I'll link you to the cinema.<br><br>Try asking:<br>- Which production suits me? (first ballet, family outing, opera...)<br>- How long is it, or how does it differ from another?<br>- Where can I watch it? (your town, date and group size)</div>
+    </div>
+  </div>
+  <div class="chatInputArea">
+    <div class="chatInputRow">
+      <input type="text" id="chatInput" placeholder="Ask about a production or screening">
+      <button class="chatSendBtn" id="chatSendBtn">&#9658;</button>
+    </div>
+  </div>
+</div>
+<button id="chatToggle">RBO Guide</button>
 
-# ---- Messages scroll inside a fixed-height box so the panel stays small
-box = st.container(height=440, border=False)
-with box:
-    with st.chat_message("assistant", avatar=BOT_AVATAR):
-        st.markdown(WELCOME)
-    for message in st.session_state.history:
-        avatar = USER_AVATAR if message["role"] == "user" else BOT_AVATAR
-        with st.chat_message(message["role"], avatar=avatar):
-            st.markdown(message["content"])
+<script>
+(function(){{
+  const API_KEY = "{api_key or ''}";
+  const API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions";
+  const MODEL = "glm-4-flash";
+  const BOT_AV = "data:image/png;base64,{BOT_B64}";
+  const USER_AV = "data:image/png;base64,{USER_B64}";
+  const sidebar = document.getElementById('chatSidebar');
+  const toggle = document.getElementById('chatToggle');
+  const closeBtn = document.getElementById('chatCloseBtn');
+  const body = document.getElementById('chatBody');
+  const input = document.getElementById('chatInput');
+  const sendBtn = document.getElementById('chatSendBtn');
 
-prompt = st.chat_input("Ask about a production or screening" if api_key else "Chat is unavailable (no API key set)",
-                       disabled=not api_key)
-if prompt:
-    st.session_state.history.append({"role": "user", "content": prompt})
-    chat_storage.save_messages(st.session_state.current_session_id, st.session_state.history)
-    with box:
-        with st.chat_message("user", avatar=USER_AVATAR):
-            st.markdown(prompt)
-        with st.chat_message("assistant", avatar=BOT_AVATAR):
-            with st.spinner("Checking the guide…"):
-                reply, trace = service.run_chat(st.session_state.history, api_key)
-    st.session_state.history.append({"role": "assistant", "content": reply})
-    st.session_state.trace = trace
-    chat_storage.save_messages(st.session_state.current_session_id, st.session_state.history)
-    st.rerun()
+  let history = [];
+  let waiting = false;
+
+  toggle.addEventListener('click', function(){{ sidebar.classList.add('open'); }});
+  closeBtn.addEventListener('click', function(){{ sidebar.classList.remove('open'); }});
+
+  function addMsg(role, text){{
+    const div = document.createElement('div');
+    div.className = 'chatMsg ' + role;
+    const av = role === 'user' ? USER_AV : BOT_AV;
+    div.innerHTML = '<div class="avatar"><img src="'+av+'" alt=""></div>'
+      + '<div class="bubble">'+text.replace(/\\n/g,'<br>')+'</div>';
+    body.appendChild(div);
+    body.scrollTop = body.scrollHeight;
+    return div;
+  }}
+
+  async function send(){{
+    const text = input.value.trim();
+    if(!text || waiting) return;
+    if(!API_KEY){{
+      addMsg('assistant','Chat is unavailable (no API key set).');
+      return;
+    }}
+    waiting = true;
+    sendBtn.disabled = true;
+    input.value = '';
+    history.push({{role:'user',content:text}});
+    addMsg('user', text);
+    const botDiv = addMsg('assistant','');
+    botDiv.querySelector('.bubble').innerHTML = '<span class="chatTyping">Checking the guide…</span>';
+
+    try{{
+      const resp = await fetch(API_URL, {{
+        method:'POST',
+        headers:{{
+          'Content-Type':'application/json',
+          'Authorization':'Bearer '+API_KEY
+        }},
+        body: JSON.stringify({{
+          model: MODEL,
+          messages: [{{role:'system',content:'You are the RBO Cinema Guide assistant. Recommend productions, find screenings, answer questions about The Nutcracker and other RBO cinema broadcasts. Reply in plain English. Be concise (2-4 sentences). Today is December 2026 in the UK.'}}].concat(history),
+          temperature: 0.3,
+          max_tokens: 1024
+        }})
+      }});
+      const data = await resp.json();
+      const reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '(No reply received. Please try again.)';
+      history.push({{role:'assistant',content:reply}});
+      botDiv.querySelector('.bubble').innerHTML = reply.replace(/\\n/g,'<br>');
+    }}catch(e){{
+      botDiv.querySelector('.bubble').innerHTML = '(Connection error. Please try again shortly.)';
+    }}
+    body.scrollTop = body.scrollHeight;
+    waiting = false;
+    sendBtn.disabled = false;
+  }}
+
+  sendBtn.addEventListener('click', send);
+  input.addEventListener('keydown', function(e){{ if(e.key==='Enter') send(); }});
+}})();
+</script>
+"""
+
+modified = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
+modified = modified.replace("</body>", CHAT_HTML + "\n</body>", 1)
+
+components.html(modified, height=6000, scrolling=True)
