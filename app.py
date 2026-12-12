@@ -38,6 +38,7 @@ BOT_B64 = base64.b64encode((ASSETS / "bot.png").read_bytes()).decode()
 USER_B64 = base64.b64encode((ASSETS / "user.png").read_bytes()).decode()
 
 MOBILE_CSS = r"""
+#intro{display:none !important}
 @media (max-width:768px){
   html{scroll-padding-top:56px}
   body{-webkit-text-size-adjust:100%;padding-bottom:env(safe-area-inset-bottom);min-width:0 !important}
@@ -114,13 +115,12 @@ CHAT_SECTION = f"""
 }}
 #chatPanel.open{{transform:translateX(0)}}
 .chatClose{{
-  position:absolute;right:12px;top:10px;background:none;
-  border:none;font-size:24px;cursor:pointer;color:#fff;
-  line-height:1;z-index:10;
+  background:none;border:none;font-size:22px;cursor:pointer;color:#fff;
+  line-height:1;padding:4px 8px;flex-shrink:0;margin-left:auto;
 }}
 .chatClose:hover{{color:#c8102e}}
 .chatHeader{{
-  background:#000;color:#fff;padding:14px 16px;
+  background:#000;color:#fff;padding:10px 14px;
   display:flex;align-items:center;gap:10px;
 }}
 .chatHeader img{{width:34px;height:34px;border-radius:50%}}
@@ -172,10 +172,10 @@ CHAT_SECTION = f"""
 
 <button id="askGuideBtn">Ask the Guide</button>
 <div id="chatPanel">
-  <button class="chatClose" id="chatCloseBtn" aria-label="Close chat">&times;</button>
   <div class="chatHeader">
     <img src="data:image/png;base64,{BOT_B64}" alt="">
     <div><b>RBO Cinema Guide</b><span>AI assistant</span></div>
+    <button class="chatClose" id="chatCloseBtn" aria-label="Close chat">&times;</button>
   </div>
   <div class="chatBody" id="chatBody">
     <div class="chatMsg assistant">
@@ -345,17 +345,7 @@ NAV_FIX_JS = """
       if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'});}
     });
   });
-  var intro=document.getElementById('intro');
-  if(intro&&!intro.hidden){
-    setTimeout(function(){
-      if(intro&&!intro.hidden){
-        intro.hidden=true;
-        document.documentElement.style.overflow='';
-        document.querySelectorAll('section,header,nav,footer').forEach(function(el){el.inert=false;});
-        try{localStorage.setItem('introSeen','1')}catch(e){}
-      }
-    },8000);
-  }
+
 })();
 </script>
 """
@@ -378,6 +368,7 @@ st.text_area("chat_reply_data", value=messages_json, key="chat_reply_area", heig
 # === CSS: hide Streamlit chrome, hide form/widgets, fullscreen iframe ===
 st.markdown("""
 <style>
+.stApp{padding-top:0 !important}
 .stApp > header, .stApp > footer, #MainMenu, [data-testid="stToolbar"],
 [data-testid="stDecoration"], [data-testid="stSidebar"],
 [data-testid="collapsedControl"] {
