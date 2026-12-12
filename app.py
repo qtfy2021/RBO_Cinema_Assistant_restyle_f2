@@ -291,22 +291,15 @@ CHAT_SECTION = f"""
     if(e.key==='Enter') sendMessage();
   }});
 
-  // Poll for reply from backend
+  // Poll for reply from backend (read base64-encoded hidden div)
   let lastCount=0;
   setInterval(function(){{
     let msgs=[];
     try{{
       const pdoc=window.parent.document;
-      const areas=pdoc.querySelectorAll('textarea');
-      for(let ta of areas){{
-        const wrapper=ta.closest('[data-testid="stTextArea"]');
-        if(wrapper){{
-          const lbl=wrapper.querySelector('label');
-          if(lbl && lbl.textContent.trim()==='chat_reply_data'){{
-            if(ta.value) msgs=JSON.parse(ta.value);
-            break;
-          }}
-        }}
+      const replyDiv=pdoc.getElementById('chat_reply_data');
+      if(replyDiv && replyDiv.textContent){{
+        msgs=JSON.parse(atob(replyDiv.textContent));
       }}
     }}catch(e){{}}
 
@@ -331,6 +324,12 @@ modified = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
 modified = re.sub(r'<style>\s*#aiFab\b[\s\S]*?</style>', '', modified)
 modified = re.sub(r'<button id="aiFab"[\s\S]*?</aside>', '', modified)
 modified = re.sub(r"<script>\(function\(\)\{var f=document\.getElementById\('aiFab'[\s\S]*?</script>", '', modified)
+
+# Replace storybook links to point to the Streamlit storybook page
+modified = modified.replace(
+    'href="nutcracker-storybook.html"',
+    'href="/storybook" target="_top"'
+)
 
 # Fix intro overlay: don't re-show after dismissed
 modified = modified.replace(
@@ -369,9 +368,11 @@ with st.form("chat_form", clear_on_submit=True):
     st.text_input("chat_msg_input", key="chat_msg_input")
     submitted = st.form_submit_button("chat_msg_submit")
 
-# Store chat messages for the iframe JS to read
+# Store chat messages for the iframe JS to read (base64-encoded hidden div)
 messages_json = json.dumps(st.session_state.chat_messages, ensure_ascii=False)
-st.text_area("chat_reply_data", value=messages_json, key="chat_reply_area", height=1)
+messages_b64 = base64.b64encode(messages_json.encode()).decode()
+st.markdown(f'<div id="chat_reply_data" style="display:none">{messages_b64}</div>',
+            unsafe_allow_html=True)
 
 # === CSS: hide Streamlit chrome, hide form/widgets, fullscreen iframe ===
 st.markdown("""
@@ -383,8 +384,7 @@ st.markdown("""
 [data-testid="collapsedControl"] {
   display: none !important;
 }
-form[data-testid="stForm"],
-[data-testid="stTextArea"] {
+form[data-testid="stForm"] {
   position: fixed !important;
   bottom: -9999px !important;
   left: -9999px !important;
