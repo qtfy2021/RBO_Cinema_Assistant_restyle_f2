@@ -61,8 +61,11 @@ MOBILE_CSS = r"""
   .hero h1{font-size:clamp(38px,12vw,56px);white-space:nowrap}.hero h1 br{display:none}
   .hero .slogan{font-size:17px;line-height:1.45;margin:10px 0 16px}.hero .sub{display:none}
   .actions{align-items:stretch;gap:8px}.actions .btn{padding:12px}
-  .ctrl{position:absolute;right:10px;top:10px;bottom:auto;gap:6px;z-index:5}
+  .ctrl{position:absolute;right:10px;top:10px;bottom:auto !important;gap:6px;z-index:5;flex-wrap:wrap}
   .ctrl button{padding:7px 10px;font-size:11px;background:rgba(0,0,0,.6);border-color:rgba(255,255,255,.5)}
+  #askGuideBtn{padding:7px 10px !important;font-size:11px !important;border-radius:999px !important;background:rgba(0,0,0,.6) !important;border:1px solid rgba(255,255,255,.5) !important;box-shadow:none !important}
+  #askGuideBtn i{width:20px !important;height:20px !important}
+  #toTopBtn{padding:7px 10px !important;font-size:11px !important;background:rgba(0,0,0,.6) !important;border:1px solid rgba(255,255,255,.5) !important}
   .facts .wrap{grid-template-columns:1fr 1fr;gap:12px;font-size:15px;padding-top:18px;padding-bottom:18px}
   .tabs{gap:24px}
   .search{grid-template-columns:1fr;gap:12px}.search .btn{height:52px}
