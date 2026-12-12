@@ -369,7 +369,8 @@ st.text_area("chat_reply_data", value=messages_json, key="chat_reply_area", heig
 st.markdown("""
 <style>
 .stApp{padding-top:0 !important}
-.stApp > header, .stApp > footer, #MainMenu, [data-testid="stToolbar"],
+.stApp > header, .stApp > footer, #MainMenu,
+[data-testid="stHeader"], [data-testid="stToolbar"],
 [data-testid="stDecoration"], [data-testid="stSidebar"],
 [data-testid="collapsedControl"] {
   display: none !important;
