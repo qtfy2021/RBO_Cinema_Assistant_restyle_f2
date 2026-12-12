@@ -78,7 +78,7 @@ MOBILE_CSS = """
 """
 
 CHAT_HTML = f"""
-<!-- Chat Assistant -->
+<!-- Chat Assistant (inside iframe) -->
 <style>
 #chatPanel{{
   position:fixed;right:0;top:0;height:100vh;width:380px;
@@ -89,16 +89,6 @@ CHAT_HTML = f"""
   font-family:'Inter',Helvetica,Arial,sans-serif;
 }}
 #chatPanel.open{{transform:translateX(0)}}
-#askGuideBtn{{
-  position:fixed;right:24px;bottom:24px;z-index:10000;
-  background:#c8102e;color:#fff;border:1px solid #c8102e;
-  padding:14px 28px;font-weight:600;font-size:15px;cursor:pointer;
-  font-family:'Inter',Helvetica,Arial,sans-serif;
-  box-shadow:0 4px 12px rgba(0,0,0,.3);
-  transition:background .2s,transform .2s;
-}}
-#askGuideBtn:hover{{background:#9e0b23;transform:translateY(-2px)}}
-#askGuideBtn:active{{transform:translateY(0)}}
 .chatClose{{
   position:absolute;right:12px;top:10px;background:none;
   border:none;font-size:24px;cursor:pointer;color:#000;line-height:1;z-index:2;
@@ -155,20 +145,11 @@ CHAT_HTML = f"""
 .chatTyping{{
   font-size:.8rem;color:#aaa;padding:.3rem .8rem;font-style:italic;
 }}
-#chatBackdrop{{
-  position:fixed;inset:0;background:rgba(0,0,0,0);z-index:9998;
-  pointer-events:none;transition:background .3s;
-}}
-#chatBackdrop.show{{
-  background:rgba(0,0,0,.3);pointer-events:auto;
-}}
 @media (max-width:768px){{
   #chatPanel{{width:100vw}}
-  #askGuideBtn{{right:16px;bottom:16px;padding:12px 22px;font-size:14px}}
 }}
 </style>
 
-<div id="chatBackdrop"></div>
 <div id="chatPanel">
   <button class="chatClose" id="chatCloseBtn" aria-label="Close chat">&times;</button>
   <div class="chatHeader">
@@ -188,7 +169,6 @@ CHAT_HTML = f"""
     </div>
   </div>
 </div>
-<button id="askGuideBtn">Ask the Guide</button>
 
 <script>
 (function(){{
@@ -198,9 +178,7 @@ CHAT_HTML = f"""
   const BOT_AV = "data:image/png;base64,{BOT_B64}";
   const USER_AV = "data:image/png;base64,{USER_B64}";
   const panel = document.getElementById('chatPanel');
-  const askBtn = document.getElementById('askGuideBtn');
   const closeBtn = document.getElementById('chatCloseBtn');
-  const backdrop = document.getElementById('chatBackdrop');
   const body = document.getElementById('chatBody');
   const input = document.getElementById('chatInput');
   const sendBtn = document.getElementById('chatSendBtn');
@@ -208,21 +186,21 @@ CHAT_HTML = f"""
   let history = [];
   let waiting = false;
 
-  function openChat(){{
-    panel.classList.add('open');
-    backdrop.classList.add('show');
-    askBtn.style.display = 'none';
-    input.focus();
-  }}
-  function closeChat(){{
-    panel.classList.remove('open');
-    backdrop.classList.remove('show');
-    askBtn.style.display = '';
-  }}
+  // Listen for open/close messages from parent window button
+  window.addEventListener('message', function(e){{
+    if(e.data && e.data.type === 'openChat'){{
+      panel.classList.add('open');
+      input.focus();
+    }}
+    if(e.data && e.data.type === 'closeChat'){{
+      panel.classList.remove('open');
+    }}
+  }});
 
-  askBtn.addEventListener('click', openChat);
-  closeBtn.addEventListener('click', closeChat);
-  backdrop.addEventListener('click', closeChat);
+  closeBtn.addEventListener('click', function(){{
+    panel.classList.remove('open');
+    try{{ window.parent.postMessage({{type:'chatClosed'}}, '*'); }}catch(e){{}}
+  }});
 
   function addMsg(role, text){{
     const div = document.createElement('div');
@@ -278,6 +256,69 @@ CHAT_HTML = f"""
 
   sendBtn.addEventListener('click', send);
   input.addEventListener('keydown', function(e){{ if(e.key==='Enter') send(); }});
+
+  // === Dynamic iframe height + parent-window "Ask the Guide" button ===
+  function resizeIframe(){{
+    try{{
+      const h = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+      const iframes = window.parent.document.querySelectorAll('iframe');
+      for(let f of iframes){{
+        if(f.contentWindow === window){{
+          f.style.height = h + 'px';
+          f.setAttribute('height', h);
+          f.style.border = 'none';
+          break;
+        }}
+      }}
+    }}catch(e){{}}
+  }}
+
+  function ensureParentButton(){{
+    try{{
+      const pdoc = window.parent.document;
+      let btn = pdoc.getElementById('askGuideBtn');
+      if(btn) return;
+      btn = pdoc.createElement('button');
+      btn.id = 'askGuideBtn';
+      btn.textContent = 'Ask the Guide';
+      btn.style.cssText = 'position:fixed;right:24px;bottom:24px;z-index:2147483647;'
+        + 'background:#c8102e;color:#fff;border:1px solid #c8102e;'
+        + 'padding:14px 28px;font-weight:600;font-size:15px;cursor:pointer;'
+        + 'font-family:Inter,Helvetica,Arial,sans-serif;'
+        + 'box-shadow:0 4px 12px rgba(0,0,0,.3);border-radius:0;'
+        + 'transition:background .2s,transform .2s;';
+      btn.onmouseenter = function(){{ btn.style.background='#9e0b23'; btn.style.transform='translateY(-2px)'; }};
+      btn.onmouseleave = function(){{ btn.style.background='#c8102e'; btn.style.transform='translateY(0)'; }};
+      btn.onclick = function(){{
+        window.postMessage({{type:'openChat'}}, '*');
+        btn.style.display = 'none';
+      }};
+      pdoc.body.appendChild(btn);
+    }}catch(e){{}}
+  }}
+
+  // Re-show parent button when chat closes
+  window.addEventListener('message', function(e){{
+    if(e.data && e.data.type === 'chatClosed'){{
+      try{{
+        const btn = window.parent.document.getElementById('askGuideBtn');
+        if(btn) btn.style.display = '';
+      }}catch(e){{}}
+    }}
+  }});
+
+  window.addEventListener('load', function(){{
+    resizeIframe();
+    ensureParentButton();
+    setTimeout(resizeIframe, 300);
+    setTimeout(resizeIframe, 1000);
+    setTimeout(resizeIframe, 3000);
+  }});
+  window.addEventListener('resize', resizeIframe);
+  setInterval(function(){{
+    resizeIframe();
+    ensureParentButton();
+  }}, 2000);
 }})();
 </script>
 """
@@ -285,4 +326,4 @@ CHAT_HTML = f"""
 modified = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
 modified = modified.replace("</body>", CHAT_HTML + "\n</body>", 1)
 
-components.html(modified, height=6000, scrolling=True)
+components.html(modified, height=6000, scrolling=False)
