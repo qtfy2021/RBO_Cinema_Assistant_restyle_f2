@@ -1,7 +1,7 @@
-"""Streamlit app: RBO Cinema Guide — full HTML page with collapsible chat sidebar.
+"""Streamlit app: RBO Cinema Guide — full HTML page with chat assistant popup.
 
 Reads the desktop HTML at runtime, injects mobile-responsive CSS (@media query),
-a right-side auto-hiding chat sidebar with bot/user avatars, and device auto-detection.
+an "Ask the Guide" button and a chat assistant panel that opens on click.
 The entire page is rendered via st.components.v1.html so the original HTML visuals
 (WebGL depth, snow, curtain intro, booking flow) are preserved exactly.
 Chat uses JS fetch to call the GLM API directly from the iframe.
@@ -78,30 +78,32 @@ MOBILE_CSS = """
 """
 
 CHAT_HTML = f"""
-<!-- Chat Sidebar -->
+<!-- Chat Assistant -->
 <style>
-#chatSidebar{{
+#chatPanel{{
   position:fixed;right:0;top:0;height:100vh;width:380px;
   background:#fff;transform:translateX(100%);
-  transition:transform .3s ease;z-index:9999;
-  box-shadow:-2px 0 12px rgba(0,0,0,.25);
+  transition:transform .35s cubic-bezier(.2,.7,.2,1);z-index:9999;
+  box-shadow:-2px 0 16px rgba(0,0,0,.3);
   display:flex;flex-direction:column;
   font-family:'Inter',Helvetica,Arial,sans-serif;
 }}
-#chatSidebar.open{{transform:translateX(0)}}
-#chatToggle{{
-  position:fixed;right:0;top:50%;transform:translateY(-50%);
-  z-index:10000;background:#c8102e;color:#fff;border:none;
-  padding:14px 10px;cursor:pointer;
-  writing-mode:vertical-rl;text-orientation:mixed;
-  font-size:14px;font-weight:600;border-radius:8px 0 0 8px;
+#chatPanel.open{{transform:translateX(0)}}
+#askGuideBtn{{
+  position:fixed;right:24px;bottom:24px;z-index:10000;
+  background:#c8102e;color:#fff;border:1px solid #c8102e;
+  padding:14px 28px;font-weight:600;font-size:15px;cursor:pointer;
   font-family:'Inter',Helvetica,Arial,sans-serif;
+  box-shadow:0 4px 12px rgba(0,0,0,.3);
+  transition:background .2s,transform .2s;
 }}
-#chatToggle:hover{{background:#9e0b23}}
+#askGuideBtn:hover{{background:#9e0b23;transform:translateY(-2px)}}
+#askGuideBtn:active{{transform:translateY(0)}}
 .chatClose{{
   position:absolute;right:12px;top:10px;background:none;
   border:none;font-size:24px;cursor:pointer;color:#000;line-height:1;z-index:2;
 }}
+.chatClose:hover{{color:#c8102e}}
 .chatHeader{{
   background:#000;color:#fff;padding:14px 16px;
   display:flex;align-items:center;gap:10px;
@@ -153,13 +155,21 @@ CHAT_HTML = f"""
 .chatTyping{{
   font-size:.8rem;color:#aaa;padding:.3rem .8rem;font-style:italic;
 }}
+#chatBackdrop{{
+  position:fixed;inset:0;background:rgba(0,0,0,0);z-index:9998;
+  pointer-events:none;transition:background .3s;
+}}
+#chatBackdrop.show{{
+  background:rgba(0,0,0,.3);pointer-events:auto;
+}}
 @media (max-width:768px){{
-  #chatSidebar{{width:100vw}}
-  #chatToggle{{padding:10px 8px;font-size:12px}}
+  #chatPanel{{width:100vw}}
+  #askGuideBtn{{right:16px;bottom:16px;padding:12px 22px;font-size:14px}}
 }}
 </style>
 
-<div id="chatSidebar">
+<div id="chatBackdrop"></div>
+<div id="chatPanel">
   <button class="chatClose" id="chatCloseBtn" aria-label="Close chat">&times;</button>
   <div class="chatHeader">
     <img src="data:image/png;base64,{BOT_B64}" alt="">
@@ -178,7 +188,7 @@ CHAT_HTML = f"""
     </div>
   </div>
 </div>
-<button id="chatToggle">RBO Guide</button>
+<button id="askGuideBtn">Ask the Guide</button>
 
 <script>
 (function(){{
@@ -187,9 +197,10 @@ CHAT_HTML = f"""
   const MODEL = "glm-4-flash";
   const BOT_AV = "data:image/png;base64,{BOT_B64}";
   const USER_AV = "data:image/png;base64,{USER_B64}";
-  const sidebar = document.getElementById('chatSidebar');
-  const toggle = document.getElementById('chatToggle');
+  const panel = document.getElementById('chatPanel');
+  const askBtn = document.getElementById('askGuideBtn');
   const closeBtn = document.getElementById('chatCloseBtn');
+  const backdrop = document.getElementById('chatBackdrop');
   const body = document.getElementById('chatBody');
   const input = document.getElementById('chatInput');
   const sendBtn = document.getElementById('chatSendBtn');
@@ -197,8 +208,21 @@ CHAT_HTML = f"""
   let history = [];
   let waiting = false;
 
-  toggle.addEventListener('click', function(){{ sidebar.classList.add('open'); }});
-  closeBtn.addEventListener('click', function(){{ sidebar.classList.remove('open'); }});
+  function openChat(){{
+    panel.classList.add('open');
+    backdrop.classList.add('show');
+    askBtn.style.display = 'none';
+    input.focus();
+  }}
+  function closeChat(){{
+    panel.classList.remove('open');
+    backdrop.classList.remove('show');
+    askBtn.style.display = '';
+  }}
+
+  askBtn.addEventListener('click', openChat);
+  closeBtn.addEventListener('click', closeChat);
+  backdrop.addEventListener('click', closeChat);
 
   function addMsg(role, text){{
     const div = document.createElement('div');
