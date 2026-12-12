@@ -86,6 +86,7 @@ MOBILE_CSS = r"""
 
 # === Session state ===
 if "chat_messages" not in st.session_state:
+    api_status = "API key: " + ("OK" if api_key else "MISSING")
     st.session_state.chat_messages = []
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
@@ -227,11 +228,12 @@ CHAT_SECTION = f"""
     const text=chatInput.value.trim();
     if(!text) return;
 
-    // Communicate with parent Streamlit page (same-origin access)
+    let dbg='';
     try{{
       const pdoc=window.parent.document;
-      // Find hidden Streamlit text input by its label text
+      dbg+='parent.doc:OK; ';
       const allInputs=pdoc.querySelectorAll('input[type="text"]');
+      dbg+='inputs:'+allInputs.length+'; ';
       let hiddenInput=null;
       for(let inp of allInputs){{
         const wrapper=inp.closest('[data-testid="stTextInput"]');
@@ -243,8 +245,9 @@ CHAT_SECTION = f"""
           }}
         }}
       }}
-      // Find hidden submit button by its text
+      dbg+='inputFound:'+!!hiddenInput+'; ';
       const allBtns=pdoc.querySelectorAll('button');
+      dbg+='btns:'+allBtns.length+'; ';
       let hiddenBtn=null;
       for(let b of allBtns){{
         if(b.textContent.trim()==='chat_msg_submit'){{
@@ -252,6 +255,7 @@ CHAT_SECTION = f"""
           break;
         }}
       }}
+      dbg+='btnFound:'+!!hiddenBtn+'; ';
 
       if(hiddenInput && hiddenBtn){{
         const setter=Object.getOwnPropertyDescriptor(
@@ -260,8 +264,11 @@ CHAT_SECTION = f"""
         setter.call(hiddenInput,text);
         hiddenInput.dispatchEvent(new Event('input',{{bubbles:true}}));
         setTimeout(function(){{hiddenBtn.click();}},100);
+        dbg+='submitted; ';
       }}
-    }}catch(e){{}}
+    }}catch(e){{
+      dbg+='ERR:'+e.message+'; ';
+    }}
 
     // Show user message immediately
     addMsg('user',text);
@@ -271,7 +278,8 @@ CHAT_SECTION = f"""
     typingDiv.className='chatMsg assistant';
     typingDiv.id='typingIndicator';
     typingDiv.innerHTML='<div class="avatar"><img src="'+BOT_AV+'" alt=""></div>'
-      +'<div class="bubble"><span class="chatTyping">Checking the guide…</span></div>';
+      +'<div class="bubble"><span class="chatTyping">Checking the guide…</span>'
+      +'<div style="font-size:10px;color:#999;margin-top:4px;word-break:break-all">'+dbg+'</div></div>';
     chatBody.appendChild(typingDiv);
     chatBody.scrollTop=chatBody.scrollHeight;
 
@@ -402,7 +410,13 @@ if submitted:
     if user_msg and api_key:
         st.session_state.chat_history.append({"role": "user", "content": user_msg})
         st.session_state.chat_messages.append({"role": "user", "text": user_msg})
-        reply, trace = run_chat(st.session_state.chat_history, api_key)
+        try:
+            reply, trace = run_chat(st.session_state.chat_history, api_key)
+        except Exception as e:
+            reply = f"(Backend error: {e}) Please try again."
         st.session_state.chat_history.append({"role": "assistant", "content": reply})
         st.session_state.chat_messages.append({"role": "assistant", "text": reply})
+    elif user_msg and not api_key:
+        st.session_state.chat_messages.append({"role": "user", "text": user_msg})
+        st.session_state.chat_messages.append({"role": "assistant", "text": "(API key is not configured. Chat is unavailable.)"})
     st.rerun()
