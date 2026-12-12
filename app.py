@@ -1,10 +1,10 @@
-"""Streamlit app: RBO Cinema Guide — full HTML page with chat assistant popup.
+"""Streamlit app: RBO Cinema Guide — full HTML page with chat assistant.
 
-Reads the desktop HTML at runtime, injects mobile-responsive CSS (@media query),
-an "Ask the Guide" button and a chat assistant panel that opens on click.
-The entire page is rendered via st.components.v1.html so the original HTML visuals
-(WebGL depth, snow, curtain intro, booking flow) are preserved exactly.
-Chat uses JS fetch to call the GLM API directly from the iframe.
+Strategy: render the original HTML inside an iframe that is sized to the browser
+viewport height (not a fixed 6000px).  scrolling=True lets users scroll inside
+the iframe.  position:fixed inside the iframe then behaves like fixed-to-viewport.
+The "Ask the Guide" button and chat panel live inside the iframe so they share
+the same DOM/CSS context as the page.
 """
 import base64
 import os
@@ -78,8 +78,19 @@ MOBILE_CSS = """
 """
 
 CHAT_HTML = f"""
-<!-- Chat Assistant (inside iframe) -->
+<!-- Ask the Guide button + Chat Panel -->
 <style>
+#askGuideBtn{{
+  position:fixed;right:24px;bottom:24px;z-index:9998;
+  display:inline-block;background:#c8102e;color:#fff;
+  border:1px solid #c8102e;padding:15px 30px;font-weight:600;
+  font-size:15px;cursor:pointer;text-decoration:none;
+  font-family:'Inter',Helvetica,Arial,sans-serif;
+  box-shadow:0 4px 12px rgba(0,0,0,.3);
+}}
+#askGuideBtn:hover{{background:#9e0b23;border-color:#9e0b23}}
+#askGuideBtn.hidden{{display:none}}
+
 #chatPanel{{
   position:fixed;right:0;top:0;height:100vh;width:380px;
   background:#fff;transform:translateX(100%);
@@ -128,6 +139,7 @@ CHAT_HTML = f"""
 .chatMsg.user .bubble a{{color:#fff}}
 .chatInputArea{{
   padding:10px 12px;border-top:1px solid #d6d3d0;background:#fff;
+  flex-shrink:0;
 }}
 .chatInputRow{{display:flex;gap:8px}}
 .chatInputRow input{{
@@ -139,6 +151,7 @@ CHAT_HTML = f"""
   background:#c8102e;color:#fff;border:none;border-radius:50%;
   width:40px;height:40px;cursor:pointer;font-size:18px;
   display:flex;align-items:center;justify-content:center;
+  flex-shrink:0;
 }}
 .chatSendBtn:hover{{background:#000}}
 .chatSendBtn:disabled{{opacity:.4;cursor:not-allowed}}
@@ -147,8 +160,11 @@ CHAT_HTML = f"""
 }}
 @media (max-width:768px){{
   #chatPanel{{width:100vw}}
+  #askGuideBtn{{right:16px;bottom:16px;padding:12px 22px;font-size:14px}}
 }}
 </style>
+
+<button id="askGuideBtn">Ask the Guide</button>
 
 <div id="chatPanel">
   <button class="chatClose" id="chatCloseBtn" aria-label="Close chat">&times;</button>
@@ -178,28 +194,24 @@ CHAT_HTML = f"""
   const BOT_AV = "data:image/png;base64,{BOT_B64}";
   const USER_AV = "data:image/png;base64,{USER_B64}";
   const panel = document.getElementById('chatPanel');
+  const askBtn = document.getElementById('askGuideBtn');
   const closeBtn = document.getElementById('chatCloseBtn');
-  const body = document.getElementById('chatBody');
-  const input = document.getElementById('chatInput');
+  const chatBody = document.getElementById('chatBody');
+  const chatInput = document.getElementById('chatInput');
   const sendBtn = document.getElementById('chatSendBtn');
 
   let history = [];
   let waiting = false;
 
-  // Listen for open/close messages from parent window button
-  window.addEventListener('message', function(e){{
-    if(e.data && e.data.type === 'openChat'){{
-      panel.classList.add('open');
-      input.focus();
-    }}
-    if(e.data && e.data.type === 'closeChat'){{
-      panel.classList.remove('open');
-    }}
+  askBtn.addEventListener('click', function(){{
+    panel.classList.add('open');
+    askBtn.classList.add('hidden');
+    chatInput.focus();
   }});
 
   closeBtn.addEventListener('click', function(){{
     panel.classList.remove('open');
-    try{{ window.parent.postMessage({{type:'chatClosed'}}, '*'); }}catch(e){{}}
+    askBtn.classList.remove('hidden');
   }});
 
   function addMsg(role, text){{
@@ -208,13 +220,13 @@ CHAT_HTML = f"""
     const av = role === 'user' ? USER_AV : BOT_AV;
     div.innerHTML = '<div class="avatar"><img src="'+av+'" alt=""></div>'
       + '<div class="bubble">'+text.replace(/\\n/g,'<br>')+'</div>';
-    body.appendChild(div);
-    body.scrollTop = body.scrollHeight;
+    chatBody.appendChild(div);
+    chatBody.scrollTop = chatBody.scrollHeight;
     return div;
   }}
 
   async function send(){{
-    const text = input.value.trim();
+    const text = chatInput.value.trim();
     if(!text || waiting) return;
     if(!API_KEY){{
       addMsg('assistant','Chat is unavailable (no API key set).');
@@ -222,7 +234,7 @@ CHAT_HTML = f"""
     }}
     waiting = true;
     sendBtn.disabled = true;
-    input.value = '';
+    chatInput.value = '';
     history.push({{role:'user',content:text}});
     addMsg('user', text);
     const botDiv = addMsg('assistant','');
@@ -249,76 +261,43 @@ CHAT_HTML = f"""
     }}catch(e){{
       botDiv.querySelector('.bubble').innerHTML = '(Connection error. Please try again shortly.)';
     }}
-    body.scrollTop = body.scrollHeight;
+    chatBody.scrollTop = chatBody.scrollHeight;
     waiting = false;
     sendBtn.disabled = false;
   }}
 
   sendBtn.addEventListener('click', send);
-  input.addEventListener('keydown', function(e){{ if(e.key==='Enter') send(); }});
+  chatInput.addEventListener('keydown', function(e){{ if(e.key==='Enter') send(); }});
 
-  // === Dynamic iframe height + parent-window "Ask the Guide" button ===
+  // === Resize iframe to browser viewport height ===
   function resizeIframe(){{
     try{{
-      const h = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+      const h = window.parent.innerHeight || window.innerHeight;
       const iframes = window.parent.document.querySelectorAll('iframe');
       for(let f of iframes){{
         if(f.contentWindow === window){{
           f.style.height = h + 'px';
           f.setAttribute('height', h);
           f.style.border = 'none';
+          f.style.width = '100%';
           break;
         }}
       }}
-    }}catch(e){{}}
-  }}
-
-  function ensureParentButton(){{
-    try{{
-      const pdoc = window.parent.document;
-      let btn = pdoc.getElementById('askGuideBtn');
-      if(btn) return;
-      btn = pdoc.createElement('button');
-      btn.id = 'askGuideBtn';
-      btn.textContent = 'Ask the Guide';
-      btn.style.cssText = 'position:fixed;right:24px;bottom:24px;z-index:2147483647;'
-        + 'background:#c8102e;color:#fff;border:1px solid #c8102e;'
-        + 'padding:14px 28px;font-weight:600;font-size:15px;cursor:pointer;'
-        + 'font-family:Inter,Helvetica,Arial,sans-serif;'
-        + 'box-shadow:0 4px 12px rgba(0,0,0,.3);border-radius:0;'
-        + 'transition:background .2s,transform .2s;';
-      btn.onmouseenter = function(){{ btn.style.background='#9e0b23'; btn.style.transform='translateY(-2px)'; }};
-      btn.onmouseleave = function(){{ btn.style.background='#c8102e'; btn.style.transform='translateY(0)'; }};
-      btn.onclick = function(){{
-        window.postMessage({{type:'openChat'}}, '*');
-        btn.style.display = 'none';
-      }};
-      pdoc.body.appendChild(btn);
-    }}catch(e){{}}
-  }}
-
-  // Re-show parent button when chat closes
-  window.addEventListener('message', function(e){{
-    if(e.data && e.data.type === 'chatClosed'){{
-      try{{
-        const btn = window.parent.document.getElementById('askGuideBtn');
-        if(btn) btn.style.display = '';
-      }}catch(e){{}}
+    }}catch(e){{
+      // Fallback: try to set body height
+      document.documentElement.style.height = '100vh';
+      document.body.style.height = '100vh';
     }}
-  }});
+  }}
 
   window.addEventListener('load', function(){{
     resizeIframe();
-    ensureParentButton();
-    setTimeout(resizeIframe, 300);
-    setTimeout(resizeIframe, 1000);
-    setTimeout(resizeIframe, 3000);
+    setTimeout(resizeIframe, 200);
+    setTimeout(resizeIframe, 800);
+    setTimeout(resizeIframe, 2000);
   }});
   window.addEventListener('resize', resizeIframe);
-  setInterval(function(){{
-    resizeIframe();
-    ensureParentButton();
-  }}, 2000);
+  setInterval(resizeIframe, 3000);
 }})();
 </script>
 """
@@ -326,4 +305,6 @@ CHAT_HTML = f"""
 modified = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
 modified = modified.replace("</body>", CHAT_HTML + "\n</body>", 1)
 
-components.html(modified, height=6000, scrolling=False)
+# scrolling=True so the iframe content scrolls internally,
+# height is a placeholder; JS will resize to viewport height
+components.html(modified, height=900, scrolling=True)
