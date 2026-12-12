@@ -7,6 +7,7 @@ Architecture:
      the iframe can manipulate the parent page's hidden Streamlit widgets.
   3. Chat messages are processed by the Python backend (service.py) — no CORS.
   4. Hidden st.form with text_input + submit button handle communication.
+  5. Storybook navigation uses the same same-origin access mechanism.
 """
 import base64
 import json
@@ -21,6 +22,8 @@ from service import run_chat
 BASE = Path(__file__).parent
 ASSETS = BASE / "assets"
 APP_PAGE = BASE / "_app_page.html"
+STORYBOOK_PAGE = BASE / "_storybook_page.html"
+STORYBOOK_SRC = BASE / "nutcracker-storybook.html"
 
 st.set_page_config(page_title="RBO Cinema Guide", page_icon="7c1f", layout="wide",
                initial_sidebar_state="collapsed")
@@ -86,10 +89,11 @@ MOBILE_CSS = r"""
 
 # === Session state ===
 if "chat_messages" not in st.session_state:
-    api_status = "API key: " + ("OK" if api_key else "MISSING")
     st.session_state.chat_messages = []
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
+if "current_page" not in st.session_state:
+    st.session_state.current_page = "main"
 
 # === Build chat UI HTML to inject into the page ===
 CHAT_SECTION = f"""
@@ -224,56 +228,46 @@ CHAT_SECTION = f"""
     return div;
   }}
 
+  function sendToParent(inputLabel, value, btnLabel){{
+    const pdoc=window.parent.document;
+    const allInputs=pdoc.querySelectorAll('input[type="text"]');
+    let hiddenInput=null;
+    for(let inp of allInputs){{
+      const wrapper=inp.closest('[data-testid="stTextInput"]');
+      if(wrapper){{
+        const lbl=wrapper.querySelector('label');
+        if(lbl && lbl.textContent.trim()===inputLabel){{
+          hiddenInput=inp;
+          break;
+        }}
+      }}
+    }}
+    const allBtns=pdoc.querySelectorAll('button');
+    let hiddenBtn=null;
+    for(let b of allBtns){{
+      if(b.textContent.trim()===btnLabel){{
+        hiddenBtn=b;
+        break;
+      }}
+    }}
+    if(hiddenInput && hiddenBtn){{
+      const setter=Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,'value'
+      ).set;
+      setter.call(hiddenInput,value);
+      hiddenInput.dispatchEvent(new Event('input',{{bubbles:true}}));
+      setTimeout(function(){{hiddenBtn.click();}},100);
+    }}
+  }}
+
   function sendMessage(){{
     const text=chatInput.value.trim();
     if(!text) return;
 
-    let dbg='';
-    try{{
-      const pdoc=window.parent.document;
-      dbg+='parent.doc:OK; ';
-      const allInputs=pdoc.querySelectorAll('input[type="text"]');
-      dbg+='inputs:'+allInputs.length+'; ';
-      let hiddenInput=null;
-      for(let inp of allInputs){{
-        const wrapper=inp.closest('[data-testid="stTextInput"]');
-        if(wrapper){{
-          const lbl=wrapper.querySelector('label');
-          if(lbl && lbl.textContent.trim()==='chat_msg_input'){{
-            hiddenInput=inp;
-            break;
-          }}
-        }}
-      }}
-      dbg+='inputFound:'+!!hiddenInput+'; ';
-      const allBtns=pdoc.querySelectorAll('button');
-      dbg+='btns:'+allBtns.length+'; ';
-      let hiddenBtn=null;
-      for(let b of allBtns){{
-        if(b.textContent.trim()==='chat_msg_submit'){{
-          hiddenBtn=b;
-          break;
-        }}
-      }}
-      dbg+='btnFound:'+!!hiddenBtn+'; ';
+    sendToParent('chat_msg_input', text, 'chat_msg_submit');
 
-      if(hiddenInput && hiddenBtn){{
-        const setter=Object.getOwnPropertyDescriptor(
-          window.HTMLInputElement.prototype,'value'
-        ).set;
-        setter.call(hiddenInput,text);
-        hiddenInput.dispatchEvent(new Event('input',{{bubbles:true}}));
-        setTimeout(function(){{hiddenBtn.click();}},100);
-        dbg+='submitted; ';
-      }}
-    }}catch(e){{
-      dbg+='ERR:'+e.message+'; ';
-    }}
-
-    // Show user message immediately
     addMsg('user',text);
 
-    // Show typing indicator
     const typingDiv=document.createElement('div');
     typingDiv.className='chatMsg assistant';
     typingDiv.id='typingIndicator';
@@ -324,7 +318,7 @@ modified = re.sub(r'<style>\s*#aiFab\b[\s\S]*?</style>', '', modified)
 modified = re.sub(r'<button id="aiFab"[\s\S]*?</aside>', '', modified)
 modified = re.sub(r"<script>\(function\(\)\{var f=document\.getElementById\('aiFab'[\s\S]*?</script>", '', modified)
 
-# Replace storybook links — JS will handle navigation to /storybook
+# Replace storybook links — JS will use same-origin access to navigate
 modified = modified.replace(
     'href="nutcracker-storybook.html"',
     'href="#" data-storybook="1"'
@@ -340,7 +334,7 @@ modified = modified.replace(
     "localStorage.setItem('introSeen','1')"
 )
 
-# Add nav link scroll fix + intro auto-dismiss safety
+# Add nav link scroll fix + storybook navigation via same-origin access
 NAV_FIX_JS = """
 <script>
 (function(){
@@ -354,7 +348,35 @@ NAV_FIX_JS = """
   document.querySelectorAll('a[data-storybook]').forEach(function(a){
     a.addEventListener('click',function(e){
       e.preventDefault();
-      window.parent.location.href='/storybook';
+      var pdoc=window.parent.document;
+      var allInputs=pdoc.querySelectorAll('input[type="text"]');
+      var hiddenInput=null;
+      for(var i=0;i<allInputs.length;i++){
+        var wrapper=allInputs[i].closest('[data-testid="stTextInput"]');
+        if(wrapper){
+          var lbl=wrapper.querySelector('label');
+          if(lbl && lbl.textContent.trim()==='nav_target'){
+            hiddenInput=allInputs[i];
+            break;
+          }
+        }
+      }
+      var allBtns=pdoc.querySelectorAll('button');
+      var hiddenBtn=null;
+      for(var j=0;j<allBtns.length;j++){
+        if(allBtns[j].textContent.trim()==='nav_submit'){
+          hiddenBtn=allBtns[j];
+          break;
+        }
+      }
+      if(hiddenInput && hiddenBtn){
+        var setter=Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,'value'
+        ).set;
+        setter.call(hiddenInput,'storybook');
+        hiddenInput.dispatchEvent(new Event('input',{bubbles:true}));
+        setTimeout(function(){hiddenBtn.click();},100);
+      }
     });
   });
 })();
@@ -364,13 +386,81 @@ NAV_FIX_JS = """
 modified = modified.replace("</body>", NAV_FIX_JS + CHAT_SECTION + "\n</body>", 1)
 APP_PAGE.write_text(modified, encoding="utf-8")
 
-# === Render the page via st.iframe with a file path ===
-st.iframe(APP_PAGE, height="stretch")
+# === Build storybook page with a back button ===
+storybook_html = STORYBOOK_SRC.read_text(encoding="utf-8")
+BACK_BTN_JS = """
+<style>
+#rboBackBtn{
+  position:fixed;top:12px;left:12px;z-index:99999;
+  background:#c8102e;color:#fff;border:none;
+  padding:8px 16px;font-size:14px;font-weight:600;
+  cursor:pointer;border-radius:6px;
+  font-family:'Inter',Helvetica,Arial,sans-serif;
+  box-shadow:0 2px 8px rgba(0,0,0,.3);
+}
+#rboBackBtn:hover{background:#9e0b23}
+</style>
+<button id="rboBackBtn">&larr; Back to Guide</button>
+<script>
+(function(){
+  document.getElementById('rboBackBtn').addEventListener('click',function(){
+    var pdoc=window.parent.document;
+    var allInputs=pdoc.querySelectorAll('input[type="text"]');
+    var hiddenInput=null;
+    for(var i=0;i<allInputs.length;i++){
+      var wrapper=allInputs[i].closest('[data-testid="stTextInput"]');
+      if(wrapper){
+        var lbl=wrapper.querySelector('label');
+        if(lbl && lbl.textContent.trim()==='nav_target'){
+          hiddenInput=allInputs[i];
+          break;
+        }
+      }
+    }
+    var allBtns=pdoc.querySelectorAll('button');
+    var hiddenBtn=null;
+    for(var j=0;j<allBtns.length;j++){
+      if(allBtns[j].textContent.trim()==='nav_submit'){
+        hiddenBtn=allBtns[j];
+        break;
+      }
+    }
+    if(hiddenInput && hiddenBtn){
+      var setter=Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,'value'
+      ).set;
+      setter.call(hiddenInput,'main');
+      hiddenInput.dispatchEvent(new Event('input',{bubbles:true}));
+      setTimeout(function(){hiddenBtn.click();},100);
+    }
+  });
+})();
+</script>
+"""
+storybook_modified = storybook_html.replace("</body>", BACK_BTN_JS + "\n</body>", 1)
+STORYBOOK_PAGE.write_text(storybook_modified, encoding="utf-8")
+
+# === Render the appropriate page based on current_page ===
+if st.session_state.current_page == "storybook":
+    st.iframe(STORYBOOK_PAGE, height="stretch")
+else:
+    st.iframe(APP_PAGE, height="stretch")
 
 # === Hidden Streamlit widgets for backend communication ===
 with st.form("chat_form", clear_on_submit=True):
     st.text_input("chat_msg_input", key="chat_msg_input")
     submitted = st.form_submit_button("chat_msg_submit")
+
+with st.form("nav_form", clear_on_submit=True):
+    st.text_input("nav_target", key="nav_target")
+    nav_submitted = st.form_submit_button("nav_submit")
+
+# Handle navigation
+if nav_submitted:
+    target = st.session_state.get("nav_target", "").strip()
+    if target in ("storybook", "main"):
+        st.session_state.current_page = target
+    st.rerun()
 
 # Store chat messages for the iframe JS to read (base64-encoded hidden div)
 messages_json = json.dumps(st.session_state.chat_messages, ensure_ascii=False)
