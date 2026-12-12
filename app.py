@@ -324,10 +324,10 @@ modified = re.sub(r'<style>\s*#aiFab\b[\s\S]*?</style>', '', modified)
 modified = re.sub(r'<button id="aiFab"[\s\S]*?</aside>', '', modified)
 modified = re.sub(r"<script>\(function\(\)\{var f=document\.getElementById\('aiFab'[\s\S]*?</script>", '', modified)
 
-# Replace storybook links to point to the Streamlit storybook page
+# Replace storybook links — JS will handle navigation to /storybook
 modified = modified.replace(
     'href="nutcracker-storybook.html"',
-    'href="/storybook" target="_top"'
+    'href="#" data-storybook="1"'
 )
 
 # Fix intro overlay: don't re-show after dismissed
@@ -351,7 +351,12 @@ NAV_FIX_JS = """
       if(el){e.preventDefault();el.scrollIntoView({behavior:'smooth',block:'start'});}
     });
   });
-
+  document.querySelectorAll('a[data-storybook]').forEach(function(a){
+    a.addEventListener('click',function(e){
+      e.preventDefault();
+      window.parent.location.href='/storybook';
+    });
+  });
 })();
 </script>
 """
