@@ -1,11 +1,13 @@
 """Streamlit app: RBO Cinema Guide — HTML page + Python-backend chat.
 
 Architecture:
-  1. Both main page and storybook are rendered as two st.iframe components.
-  2. JS inside each iframe toggles visibility of the two iframes via
-     same-origin access — no Streamlit rerun, no flash.
-  3. Chat messages are processed by the Python backend (service.py).
-  4. Hidden st.form with text_input + submit button handle chat communication.
+  1. The original HTML page + chat UI + JS are written to a temp file and
+     rendered via st.iframe(Path) — avoids srcdoc size limits for 5MB HTML.
+  2. The iframe allows same-origin access to the Streamlit app, so JS inside
+     the iframe can manipulate the parent page's hidden Streamlit widgets.
+  3. Chat messages are processed by the Python backend (service.py) — no CORS.
+  4. Hidden st.form with text_input + submit button handle communication.
+  5. Storybook navigation uses the same same-origin access mechanism.
 """
 import base64
 import json
@@ -90,6 +92,8 @@ if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = []
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
+if "current_page" not in st.session_state:
+    st.session_state.current_page = "main"
 
 # === Build chat UI HTML to inject into the page ===
 CHAT_SECTION = f"""
@@ -306,25 +310,7 @@ CHAT_SECTION = f"""
 </script>
 """
 
-# === JS to toggle iframe visibility (shared by both pages) ===
-TOGGLE_JS = """
-<script>
-function rboShowPage(page){
-  var pdoc=window.parent.document;
-  var frames=pdoc.querySelectorAll('[data-testid="stIframe"]');
-  if(frames.length<2) return;
-  if(page==='storybook'){
-    frames[0].style.display='none';
-    frames[1].style.display='block';
-  } else {
-    frames[0].style.display='block';
-    frames[1].style.display='none';
-  }
-}
-</script>
-"""
-
-# === Build the modified main page HTML ===
+# === Build the modified HTML and write to a file ===
 modified = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
 
 # Remove original #aiFab/#aiPanel chat UI (we inject our own)
@@ -332,7 +318,7 @@ modified = re.sub(r'<style>\s*#aiFab\b[\s\S]*?</style>', '', modified)
 modified = re.sub(r'<button id="aiFab"[\s\S]*?</aside>', '', modified)
 modified = re.sub(r"<script>\(function\(\)\{var f=document\.getElementById\('aiFab'[\s\S]*?</script>", '', modified)
 
-# Replace storybook links — JS will toggle iframe visibility
+# Replace storybook links — JS will use same-origin access to navigate
 modified = modified.replace(
     'href="nutcracker-storybook.html"',
     'href="#" data-storybook="1"'
@@ -348,7 +334,7 @@ modified = modified.replace(
     "localStorage.setItem('introSeen','1')"
 )
 
-# Add nav link scroll fix + storybook toggle
+# Add nav link scroll fix + storybook navigation via same-origin access
 NAV_FIX_JS = """
 <script>
 (function(){
@@ -362,14 +348,42 @@ NAV_FIX_JS = """
   document.querySelectorAll('a[data-storybook]').forEach(function(a){
     a.addEventListener('click',function(e){
       e.preventDefault();
-      rboShowPage('storybook');
+      var pdoc=window.parent.document;
+      var allInputs=pdoc.querySelectorAll('input[type="text"]');
+      var hiddenInput=null;
+      for(var i=0;i<allInputs.length;i++){
+        var wrapper=allInputs[i].closest('[data-testid="stTextInput"]');
+        if(wrapper){
+          var lbl=wrapper.querySelector('label');
+          if(lbl && lbl.textContent.trim()==='nav_target'){
+            hiddenInput=allInputs[i];
+            break;
+          }
+        }
+      }
+      var allBtns=pdoc.querySelectorAll('button');
+      var hiddenBtn=null;
+      for(var j=0;j<allBtns.length;j++){
+        if(allBtns[j].textContent.trim()==='nav_submit'){
+          hiddenBtn=allBtns[j];
+          break;
+        }
+      }
+      if(hiddenInput && hiddenBtn){
+        var setter=Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,'value'
+        ).set;
+        setter.call(hiddenInput,'storybook');
+        hiddenInput.dispatchEvent(new Event('input',{bubbles:true}));
+        setTimeout(function(){hiddenBtn.click();},100);
+      }
     });
   });
 })();
 </script>
 """
 
-modified = modified.replace("</body>", TOGGLE_JS + NAV_FIX_JS + CHAT_SECTION + "\n</body>", 1)
+modified = modified.replace("</body>", NAV_FIX_JS + CHAT_SECTION + "\n</body>", 1)
 APP_PAGE.write_text(modified, encoding="utf-8")
 
 # === Build storybook page with a back button ===
@@ -386,38 +400,67 @@ BACK_BTN_JS = """
 }
 #rboBackBtn:hover{background:#9e0b23}
 </style>
-<script>
-function rboShowPage(page){
-  var pdoc=window.parent.document;
-  var frames=pdoc.querySelectorAll('[data-testid="stIframe"]');
-  if(frames.length<2) return;
-  if(page==='storybook'){
-    frames[0].style.display='none';
-    frames[1].style.display='block';
-  } else {
-    frames[0].style.display='block';
-    frames[1].style.display='none';
-  }
-}
-</script>
 <button id="rboBackBtn">&larr; Back to Guide</button>
 <script>
-document.getElementById('rboBackBtn').addEventListener('click',function(){
-  rboShowPage('main');
-});
+(function(){
+  document.getElementById('rboBackBtn').addEventListener('click',function(){
+    var pdoc=window.parent.document;
+    var allInputs=pdoc.querySelectorAll('input[type="text"]');
+    var hiddenInput=null;
+    for(var i=0;i<allInputs.length;i++){
+      var wrapper=allInputs[i].closest('[data-testid="stTextInput"]');
+      if(wrapper){
+        var lbl=wrapper.querySelector('label');
+        if(lbl && lbl.textContent.trim()==='nav_target'){
+          hiddenInput=allInputs[i];
+          break;
+        }
+      }
+    }
+    var allBtns=pdoc.querySelectorAll('button');
+    var hiddenBtn=null;
+    for(var j=0;j<allBtns.length;j++){
+      if(allBtns[j].textContent.trim()==='nav_submit'){
+        hiddenBtn=allBtns[j];
+        break;
+      }
+    }
+    if(hiddenInput && hiddenBtn){
+      var setter=Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,'value'
+      ).set;
+      setter.call(hiddenInput,'main');
+      hiddenInput.dispatchEvent(new Event('input',{bubbles:true}));
+      setTimeout(function(){hiddenBtn.click();},100);
+    }
+  });
+})();
 </script>
 """
 storybook_modified = storybook_html.replace("</body>", BACK_BTN_JS + "\n</body>", 1)
 STORYBOOK_PAGE.write_text(storybook_modified, encoding="utf-8")
 
-# === Render BOTH iframes (no rerun needed for page switching) ===
-st.iframe(APP_PAGE, height="stretch")
-st.iframe(STORYBOOK_PAGE, height="stretch")
+# === Render the appropriate page based on current_page ===
+if st.session_state.current_page == "storybook":
+    st.iframe(STORYBOOK_PAGE, height="stretch")
+else:
+    st.iframe(APP_PAGE, height="stretch")
 
-# === Hidden Streamlit widgets for chat communication ===
+# === Hidden Streamlit widgets for backend communication ===
 with st.form("chat_form", clear_on_submit=True):
     st.text_input("chat_msg_input", key="chat_msg_input")
     submitted = st.form_submit_button("chat_msg_submit")
+
+with st.form("nav_form", clear_on_submit=True):
+    st.text_input("nav_target", key="nav_target")
+    nav_submitted = st.form_submit_button("nav_submit")
+
+# Handle navigation
+if nav_submitted:
+    target = st.session_state.get("nav_target", "").strip()
+    if target in ("storybook", "main"):
+        st.session_state.current_page = target
+    st.rerun()
 
 # Store chat messages for the iframe JS to read (base64-encoded hidden div)
 messages_json = json.dumps(st.session_state.chat_messages, ensure_ascii=False)
@@ -428,7 +471,7 @@ st.markdown(f'<div id="chat_reply_data" style="display:none">{messages_b64}</div
 # === CSS: hide Streamlit chrome, hide form/widgets, fullscreen iframe ===
 st.markdown("""
 <style>
-.stApp{padding-top:0 !important;background:#000 !important}
+.stApp{padding-top:0 !important}
 .stApp > header, .stApp > footer, #MainMenu,
 [data-testid="stHeader"], [data-testid="stToolbar"],
 [data-testid="stDecoration"], [data-testid="stSidebar"],
@@ -444,15 +487,13 @@ form[data-testid="stForm"] {
   opacity: 0 !important;
   overflow: hidden !important;
 }
-[data-testid="stIframe"] {
+.stApp iframe {
   position: fixed !important;
   top: 0 !important; left: 0 !important;
   width: 100% !important;
   height: 100vh !important;
+  border: none !important;
   z-index: 1 !important;
-}
-[data-testid="stIframe"]:nth-of-type(2) {
-  display: none !important;
 }
 </style>
 """, unsafe_allow_html=True)
