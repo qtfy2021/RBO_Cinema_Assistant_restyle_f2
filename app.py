@@ -471,7 +471,7 @@ st.markdown(f'<div id="chat_reply_data" style="display:none">{messages_b64}</div
 # === CSS: hide Streamlit chrome, hide form/widgets, fullscreen iframe ===
 st.markdown("""
 <style>
-.stApp{padding-top:0 !important}
+.stApp{padding-top:0 !important;background:#000 !important}
 .stApp > header, .stApp > footer, #MainMenu,
 [data-testid="stHeader"], [data-testid="stToolbar"],
 [data-testid="stDecoration"], [data-testid="stSidebar"],
@@ -495,6 +495,8 @@ form[data-testid="stForm"] {
   border: none !important;
   z-index: 1 !important;
 }
+[data-testid="stSkeleton"]{display:none !important}
+.stSpinner{display:none !important}
 </style>
 """, unsafe_allow_html=True)
 
