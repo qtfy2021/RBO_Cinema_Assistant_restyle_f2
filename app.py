@@ -42,7 +42,7 @@ BOT_B64 = base64.b64encode((ASSETS / "bot.png").read_bytes()).decode()
 USER_B64 = base64.b64encode((ASSETS / "user.png").read_bytes()).decode()
 
 MOBILE_CSS = r"""
-#intro{display:none !important}
+#intro{z-index:50}
 @media (max-width:768px){
   html{scroll-padding-top:56px}
   body{-webkit-text-size-adjust:100%;padding-bottom:env(safe-area-inset-bottom);min-width:0 !important}
