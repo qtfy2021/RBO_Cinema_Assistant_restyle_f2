@@ -100,6 +100,12 @@ if "chat_history" not in st.session_state:
 CHAT_SECTION = f"""
 <!-- ===== Chat UI ===== -->
 <style>
+#toTopBtn{{
+  background:#000;color:#fff;border:1px solid #fff;
+  padding:11px 18px;font-size:14px;cursor:pointer;
+  font-family:'Inter',Arial,sans-serif;
+}}
+#toTopBtn:hover{{background:#c8102e}}
 #askGuideBtn{{
 
   display:flex;align-items:center;gap:8px;
@@ -181,6 +187,7 @@ CHAT_SECTION = f"""
 }}
 </style>
 
+<button id="toTopBtn">To Top</button>
 <button id="askGuideBtn"><i><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg></i>Ask the Guide</button>
 <div id="chatPanel">
   <div class="chatHeader">
@@ -213,10 +220,19 @@ CHAT_SECTION = f"""
   const chatInput=document.getElementById('chatInput');
   const sendBtn=document.getElementById('chatSendBtn');
 
-  // Move askGuideBtn into .ctrl container (same row as Replay/Music/Motion)
+  // Move toTopBtn and askGuideBtn into .ctrl container (same row as Replay/Music/Motion)
   var ctrl=document.querySelector('.ctrl');
-  if(ctrl && askBtn && askBtn.parentNode!==ctrl){{
-    ctrl.appendChild(askBtn);
+  if(ctrl){{
+    var toTopBtn=document.getElementById('toTopBtn');
+    if(toTopBtn && toTopBtn.parentNode!==ctrl){{
+      ctrl.appendChild(toTopBtn);
+      toTopBtn.addEventListener('click',function(){{
+        window.scrollTo({{top:0,behavior:'smooth'}});
+      }});
+    }}
+    if(askBtn && askBtn.parentNode!==ctrl){{
+      ctrl.appendChild(askBtn);
+    }}
   }}
 
   askBtn.addEventListener('click',function(){{
