@@ -278,8 +278,7 @@ CHAT_SECTION = f"""
     typingDiv.className='chatMsg assistant';
     typingDiv.id='typingIndicator';
     typingDiv.innerHTML='<div class="avatar"><img src="'+BOT_AV+'" alt=""></div>'
-      +'<div class="bubble"><span class="chatTyping">Checking the guide…</span>'
-      +'<div style="font-size:10px;color:#999;margin-top:4px;word-break:break-all">'+dbg+'</div></div>';
+      +'<div class="bubble"><span class="chatTyping">Checking the guide…</span></div>';
     chatBody.appendChild(typingDiv);
     chatBody.scrollTop=chatBody.scrollHeight;
 
