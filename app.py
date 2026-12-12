@@ -6,8 +6,9 @@ Architecture:
   2. The iframe allows same-origin access to the Streamlit app, so JS inside
      the iframe can manipulate the parent page's hidden Streamlit widgets.
   3. Chat messages are processed by the Python backend (service.py) — no CORS.
-  4. Hidden st.form with text_input + submit button handle communication.
-  5. Storybook navigation uses the same same-origin access mechanism.
+  4. Hidden st.form with text_input + submit button handle chat communication.
+  5. Storybook content is embedded as a <script type="text/template"> tag;
+     clicking storybook links shows it in a JS overlay — no Streamlit rerun.
 """
 import base64
 import json
@@ -22,7 +23,7 @@ from service import run_chat
 BASE = Path(__file__).parent
 ASSETS = BASE / "assets"
 APP_PAGE = BASE / "_app_page.html"
-STORYBOOK_PAGE = BASE / "_storybook_page.html"
+
 STORYBOOK_SRC = BASE / "nutcracker-storybook.html"
 
 st.set_page_config(page_title="RBO Cinema Guide", page_icon="7c1f", layout="wide",
@@ -92,8 +93,7 @@ if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = []
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = []
-if "current_page" not in st.session_state:
-    st.session_state.current_page = "main"
+
 
 # === Build chat UI HTML to inject into the page ===
 CHAT_SECTION = f"""
@@ -323,7 +323,7 @@ modified = re.sub(r'<style>\s*#aiFab\b[\s\S]*?</style>', '', modified)
 modified = re.sub(r'<button id="aiFab"[\s\S]*?</aside>', '', modified)
 modified = re.sub(r"<script>\(function\(\)\{var f=document\.getElementById\('aiFab'[\s\S]*?</script>", '', modified)
 
-# Replace storybook links — JS will use same-origin access to navigate
+# Replace storybook links — JS will show storybook overlay (no rerun)
 modified = modified.replace(
     'href="nutcracker-storybook.html"',
     'href="#" data-storybook="1"'
@@ -339,7 +339,7 @@ modified = modified.replace(
     "localStorage.setItem('introSeen','1')"
 )
 
-# Add nav link scroll fix + storybook navigation via same-origin access
+# Add nav link scroll fix + storybook overlay (no Streamlit rerun)
 NAV_FIX_JS = """
 <script>
 (function(){
@@ -353,119 +353,45 @@ NAV_FIX_JS = """
   document.querySelectorAll('a[data-storybook]').forEach(function(a){
     a.addEventListener('click',function(e){
       e.preventDefault();
-      var pdoc=window.parent.document;
-      var allInputs=pdoc.querySelectorAll('input[type="text"]');
-      var hiddenInput=null;
-      for(var i=0;i<allInputs.length;i++){
-        var wrapper=allInputs[i].closest('[data-testid="stTextInput"]');
-        if(wrapper){
-          var lbl=wrapper.querySelector('label');
-          if(lbl && lbl.textContent.trim()==='nav_target'){
-            hiddenInput=allInputs[i];
-            break;
-          }
-        }
-      }
-      var allBtns=pdoc.querySelectorAll('button');
-      var hiddenBtn=null;
-      for(var j=0;j<allBtns.length;j++){
-        if(allBtns[j].textContent.trim()==='nav_submit'){
-          hiddenBtn=allBtns[j];
-          break;
-        }
-      }
-      if(hiddenInput && hiddenBtn){
-        var setter=Object.getOwnPropertyDescriptor(
-          window.HTMLInputElement.prototype,'value'
-        ).set;
-        setter.call(hiddenInput,'storybook');
-        hiddenInput.dispatchEvent(new Event('input',{bubbles:true}));
-        setTimeout(function(){hiddenBtn.click();},100);
-      }
+      var tpl=document.getElementById('storybook-template');
+      if(!tpl) return;
+      var overlay=document.createElement('div');
+      overlay.id='storybook-overlay';
+      overlay.style.cssText='position:fixed;top:0;left:0;width:100%;height:100%;z-index:99999;background:#000;';
+      var frame=document.createElement('iframe');
+      frame.style.cssText='width:100%;height:100%;border:none;';
+      frame.srcdoc=tpl.textContent;
+      overlay.appendChild(frame);
+      var backBtn=document.createElement('button');
+      backBtn.innerHTML='&larr; Back to Guide';
+      backBtn.style.cssText='position:fixed;top:12px;left:12px;z-index:100000;background:#c8102e;color:#fff;border:none;padding:8px 16px;font-size:14px;font-weight:600;cursor:pointer;border-radius:6px;font-family:Inter,Arial,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+      backBtn.onclick=function(){
+        overlay.remove();
+      };
+      overlay.appendChild(backBtn);
+      document.body.appendChild(overlay);
     });
   });
 })();
 </script>
 """
 
-modified = modified.replace("</body>", NAV_FIX_JS + CHAT_SECTION + "\n</body>", 1)
+# Embed storybook HTML content as a template for overlay display (no rerun)
+storybook_raw = STORYBOOK_SRC.read_text(encoding="utf-8")
+# Escape </script> inside storybook content to avoid breaking the template tag
+storybook_escaped = storybook_raw.replace("</script>", "<\\/script>")
+STORYBOOK_TEMPLATE = f'<script type="text/template" id="storybook-template">{storybook_escaped}</script>'
+
+modified = modified.replace("</body>", NAV_FIX_JS + CHAT_SECTION + STORYBOOK_TEMPLATE + "\n</body>", 1)
 APP_PAGE.write_text(modified, encoding="utf-8")
 
-# === Build storybook page with a back button ===
-storybook_html = STORYBOOK_SRC.read_text(encoding="utf-8")
-BACK_BTN_JS = """
-<style>
-#rboBackBtn{
-  position:fixed;top:12px;left:12px;z-index:99999;
-  background:#c8102e;color:#fff;border:none;
-  padding:8px 16px;font-size:14px;font-weight:600;
-  cursor:pointer;border-radius:6px;
-  font-family:'Inter',Helvetica,Arial,sans-serif;
-  box-shadow:0 2px 8px rgba(0,0,0,.3);
-}
-#rboBackBtn:hover{background:#9e0b23}
-</style>
-<button id="rboBackBtn">&larr; Back to Guide</button>
-<script>
-(function(){
-  document.getElementById('rboBackBtn').addEventListener('click',function(){
-    var pdoc=window.parent.document;
-    var allInputs=pdoc.querySelectorAll('input[type="text"]');
-    var hiddenInput=null;
-    for(var i=0;i<allInputs.length;i++){
-      var wrapper=allInputs[i].closest('[data-testid="stTextInput"]');
-      if(wrapper){
-        var lbl=wrapper.querySelector('label');
-        if(lbl && lbl.textContent.trim()==='nav_target'){
-          hiddenInput=allInputs[i];
-          break;
-        }
-      }
-    }
-    var allBtns=pdoc.querySelectorAll('button');
-    var hiddenBtn=null;
-    for(var j=0;j<allBtns.length;j++){
-      if(allBtns[j].textContent.trim()==='nav_submit'){
-        hiddenBtn=allBtns[j];
-        break;
-      }
-    }
-    if(hiddenInput && hiddenBtn){
-      var setter=Object.getOwnPropertyDescriptor(
-        window.HTMLInputElement.prototype,'value'
-      ).set;
-      setter.call(hiddenInput,'main');
-      hiddenInput.dispatchEvent(new Event('input',{bubbles:true}));
-      setTimeout(function(){hiddenBtn.click();},100);
-    }
-  });
-})();
-</script>
-"""
-storybook_modified = storybook_html.replace("</body>", BACK_BTN_JS + "\n</body>", 1)
-STORYBOOK_PAGE.write_text(storybook_modified, encoding="utf-8")
+# === Render the main page ===
+st.iframe(APP_PAGE, height="stretch")
 
-# === Render the appropriate page based on current_page ===
-if st.session_state.current_page == "storybook":
-    st.iframe(STORYBOOK_PAGE, height="stretch")
-else:
-    st.iframe(APP_PAGE, height="stretch")
-
-# === Hidden Streamlit widgets for backend communication ===
+# === Hidden Streamlit widgets for chat communication ===
 with st.form("chat_form", clear_on_submit=True):
     st.text_input("chat_msg_input", key="chat_msg_input")
     submitted = st.form_submit_button("chat_msg_submit")
-
-with st.form("nav_form", clear_on_submit=True):
-    st.text_input("nav_target", key="nav_target")
-    nav_submitted = st.form_submit_button("nav_submit")
-
-# Handle navigation
-if nav_submitted:
-    target = st.session_state.get("nav_target", "").strip()
-    if target in ("storybook", "main"):
-        st.session_state.current_page = target
-    st.rerun()
 
 # Store chat messages for the iframe JS to read (base64-encoded hidden div)
 messages_json = json.dumps(st.session_state.chat_messages, ensure_ascii=False)
