@@ -1,17 +1,23 @@
-"""Streamlit app: RBO Cinema Guide — full HTML page with chat assistant.
+"""Streamlit app: RBO Cinema Guide — HTML page + Python-backend chat.
 
-Strategy: render the original HTML inside an iframe that is sized to the browser
-viewport height (not a fixed 6000px).  scrolling=True lets users scroll inside
-the iframe.  position:fixed inside the iframe then behaves like fixed-to-viewport.
-The "Ask the Guide" button and chat panel live inside the iframe so they share
-the same DOM/CSS context as the page.
+Architecture:
+  1. The original HTML page is rendered via st.components.v1.html (iframe).
+  2. The "Ask the Guide" button and chat panel are injected into the PARENT
+     page DOM via st.markdown — so position:fixed is relative to the browser
+     viewport, not the iframe.
+  3. Chat messages are processed by the Python backend (service.py) — no CORS.
+  4. st.html injects JS that bridges the chat UI with Streamlit via a hidden
+     st.text_input + button click mechanism.
 """
 import base64
+import json
 import os
 from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
+
+from service import run_chat, build_system_prompt
 
 BASE = Path(__file__).parent
 ASSETS = BASE / "assets"
@@ -77,90 +83,116 @@ MOBILE_CSS = """
 }
 """
 
-CHAT_HTML = f"""
-<!-- Ask the Guide button + Chat Panel -->
-<style>
-#askGuideBtn{{
-  position:fixed;right:24px;bottom:24px;z-index:9998;
-  display:inline-block;background:#c8102e;color:#fff;
-  border:1px solid #c8102e;padding:15px 30px;font-weight:600;
-  font-size:15px;cursor:pointer;text-decoration:none;
-  font-family:'Inter',Helvetica,Arial,sans-serif;
-  box-shadow:0 4px 12px rgba(0,0,0,.3);
-}}
-#askGuideBtn:hover{{background:#9e0b23;border-color:#9e0b23}}
-#askGuideBtn.hidden{{display:none}}
+modified_html = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
 
-#chatPanel{{
-  position:fixed;right:0;top:0;height:100vh;width:380px;
-  background:#fff;transform:translateX(100%);
-  transition:transform .35s cubic-bezier(.2,.7,.2,1);z-index:9999;
-  box-shadow:-2px 0 16px rgba(0,0,0,.3);
-  display:flex;flex-direction:column;
-  font-family:'Inter',Helvetica,Arial,sans-serif;
+# === Session state for chat ===
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = []
+if "chat_history" not in st.session_state:
+    st.session_state.chat_history = []
+if "chat_pending" not in st.session_state:
+    st.session_state.chat_pending = ""
+if "chat_reply" not in st.session_state:
+    st.session_state.chat_reply = ""
+if "chat_trigger" not in st.session_state:
+    st.session_state.chat_trigger = 0
+
+# === Render the HTML page in an iframe ===
+components.html(modified_html, height=900, scrolling=True)
+
+# === Inject chat UI into parent page DOM ===
+st.markdown(f"""
+<style>
+/* Hide Streamlit chrome */
+.stApp > header, .stApp > footer, #MainMenu, [data-testid="stToolbar"],
+[data-testid="stDecoration"], [data-testid="stSidebar"],
+[data-testid="collapsedControl"] {{
+  display: none !important;
 }}
-#chatPanel.open{{transform:translateX(0)}}
-.chatClose{{
-  position:absolute;right:12px;top:10px;background:none;
-  border:none;font-size:24px;cursor:pointer;color:#000;line-height:1;z-index:2;
+/* Make the iframe fill the page */
+.stApp > div:first-child > iframe {{
+  position: fixed !important;
+  top: 0; left: 0; width: 100% !important;
+  height: 100vh !important; border: none !important;
+  z-index: 1;
 }}
-.chatClose:hover{{color:#c8102e}}
-.chatHeader{{
-  background:#000;color:#fff;padding:14px 16px;
-  display:flex;align-items:center;gap:10px;
+
+/* Ask the Guide button */
+#askGuideBtn {{
+  position: fixed; right: 24px; bottom: 24px; z-index: 10000;
+  display: inline-block; background: #c8102e; color: #fff;
+  border: 1px solid #c8102e; padding: 15px 30px; font-weight: 600;
+  font-size: 15px; cursor: pointer; text-decoration: none;
+  font-family: 'Inter', Helvetica, Arial, sans-serif;
+  box-shadow: 0 4px 12px rgba(0,0,0,.3);
 }}
-.chatHeader img{{width:34px;height:34px;border-radius:50%}}
-.chatHeader b{{font-family:'Lora',Georgia,serif;font-size:1rem;display:block}}
-.chatHeader span{{font-size:.72rem;color:#cfcac6}}
-.chatBody{{
-  flex:1;overflow-y:auto;padding:12px;
-  background:#14090e;
+#askGuideBtn:hover {{ background: #9e0b23; border-color: #9e0b23; }}
+#askGuideBtn.hidden {{ display: none; }}
+
+/* Chat panel */
+#chatPanel {{
+  position: fixed; right: 0; top: 0; height: 100vh; width: 380px;
+  background: #fff; transform: translateX(100%);
+  transition: transform .35s cubic-bezier(.2,.7,.2,1); z-index: 10001;
+  box-shadow: -2px 0 16px rgba(0,0,0,.3);
+  display: flex; flex-direction: column;
+  font-family: 'Inter', Helvetica, Arial, sans-serif;
 }}
-.chatMsg{{
-  display:flex;gap:.55rem;align-items:flex-end;margin:.3rem 0;
+#chatPanel.open {{ transform: translateX(0); }}
+.chatClose {{
+  position: absolute; right: 12px; top: 10px; background: none;
+  border: none; font-size: 24px; cursor: pointer; color: #fff;
+  line-height: 1; z-index: 2;
 }}
-.chatMsg.user{{flex-direction:row-reverse}}
-.chatMsg .avatar{{
-  width:34px;height:34px;min-width:34px;border-radius:50%;
-  overflow:hidden;background:#fff;
+.chatClose:hover {{ color: #c8102e; }}
+.chatHeader {{
+  background: #000; color: #fff; padding: 14px 16px;
+  display: flex; align-items: center; gap: 10px;
 }}
-.chatMsg .avatar img{{width:100%;height:100%;border-radius:50%;object-fit:cover}}
-.chatMsg .bubble{{
-  flex:0 1 auto;max-width:80%;background:#fff;color:#000;
-  border-radius:14px 14px 14px 4px;padding:.6rem .8rem;
-  box-shadow:0 1px 3px rgba(0,0,0,.35);
-  font-size:.9rem;line-height:1.5;
+.chatHeader img {{ width: 34px; height: 34px; border-radius: 50%; }}
+.chatHeader b {{ font-family: 'Lora', Georgia, serif; font-size: 1rem; display: block; }}
+.chatHeader span {{ font-size: .72rem; color: #cfcac6; }}
+.chatBody {{
+  flex: 1; overflow-y: auto; padding: 12px; background: #14090e;
 }}
-.chatMsg.user .bubble{{
-  background:#c8102e;color:#fff;border-radius:14px 14px 4px 14px;
+.chatMsg {{ display: flex; gap: .55rem; align-items: flex-end; margin: .3rem 0; }}
+.chatMsg.user {{ flex-direction: row-reverse; }}
+.chatMsg .avatar {{
+  width: 34px; height: 34px; min-width: 34px; border-radius: 50%;
+  overflow: hidden; background: #fff;
 }}
-.chatMsg.user .bubble *{{color:#fff}}
-.chatMsg .bubble a{{color:#c8102e;text-decoration:underline}}
-.chatMsg.user .bubble a{{color:#fff}}
-.chatInputArea{{
-  padding:10px 12px;border-top:1px solid #d6d3d0;background:#fff;
-  flex-shrink:0;
+.chatMsg .avatar img {{ width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }}
+.chatMsg .bubble {{
+  flex: 0 1 auto; max-width: 80%; background: #fff; color: #000;
+  border-radius: 14px 14px 14px 4px; padding: .6rem .8rem;
+  box-shadow: 0 1px 3px rgba(0,0,0,.35); font-size: .9rem; line-height: 1.5;
 }}
-.chatInputRow{{display:flex;gap:8px}}
-.chatInputRow input{{
-  flex:1;padding:10px 12px;border:1px solid #000;border-radius:10px;
-  font-size:.9rem;font-family:'Inter',sans-serif;
+.chatMsg.user .bubble {{
+  background: #c8102e; color: #fff; border-radius: 14px 14px 4px 14px;
 }}
-.chatInputRow input:focus{{outline:none;border-color:#c8102e}}
-.chatSendBtn{{
-  background:#c8102e;color:#fff;border:none;border-radius:50%;
-  width:40px;height:40px;cursor:pointer;font-size:18px;
-  display:flex;align-items:center;justify-content:center;
-  flex-shrink:0;
+.chatMsg.user .bubble * {{ color: #fff; }}
+.chatMsg .bubble a {{ color: #c8102e; text-decoration: underline; }}
+.chatMsg.user .bubble a {{ color: #fff; }}
+.chatInputArea {{
+  padding: 10px 12px; border-top: 1px solid #d6d3d0; background: #fff; flex-shrink: 0;
 }}
-.chatSendBtn:hover{{background:#000}}
-.chatSendBtn:disabled{{opacity:.4;cursor:not-allowed}}
-.chatTyping{{
-  font-size:.8rem;color:#aaa;padding:.3rem .8rem;font-style:italic;
+.chatInputRow {{ display: flex; gap: 8px; }}
+.chatInputRow input {{
+  flex: 1; padding: 10px 12px; border: 1px solid #000; border-radius: 10px;
+  font-size: .9rem; font-family: 'Inter', sans-serif;
 }}
-@media (max-width:768px){{
-  #chatPanel{{width:100vw}}
-  #askGuideBtn{{right:16px;bottom:16px;padding:12px 22px;font-size:14px}}
+.chatInputRow input:focus {{ outline: none; border-color: #c8102e; }}
+.chatSendBtn {{
+  background: #c8102e; color: #fff; border: none; border-radius: 50%;
+  width: 40px; height: 40px; cursor: pointer; font-size: 18px;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}}
+.chatSendBtn:hover {{ background: #000; }}
+.chatSendBtn:disabled {{ opacity: .4; cursor: not-allowed; }}
+.chatTyping {{ font-size: .8rem; color: #aaa; padding: .3rem .8rem; font-style: italic; }}
+@media (max-width: 768px) {{
+  #chatPanel {{ width: 100vw; }}
+  #askGuideBtn {{ right: 16px; bottom: 16px; padding: 12px 22px; font-size: 14px; }}
 }}
 </style>
 
@@ -185,12 +217,44 @@ CHAT_HTML = f"""
     </div>
   </div>
 </div>
+""", unsafe_allow_html=True)
 
+# === Hidden Streamlit widgets for backend communication ===
+# When user types in chat and clicks send, JS writes the text to this hidden input
+# and clicks the hidden button, triggering a Streamlit rerun.
+chat_input_col, chat_btn_col, chat_state_col = st.columns([1, 1, 4])
+
+with chat_input_col:
+    hidden_input = st.text_input("chat_hidden_input", key="chat_hidden_input",
+                                  label_visibility="collapsed")
+with chat_btn_col:
+    hidden_btn = st.button("Send", key="chat_hidden_btn",
+                           label_visibility="collapsed")
+with chat_state_col:
+    # Store chat messages as JSON for JS to read
+    messages_json = json.dumps(st.session_state.chat_messages, ensure_ascii=False)
+    st.text_area("chat_state", value=messages_json, key="chat_state_area",
+                 label_visibility="collapsed", height=1)
+
+# === Process chat message on button click ===
+if hidden_btn and hidden_input:
+    user_msg = hidden_input.strip()
+    if user_msg and api_key:
+        st.session_state.chat_history.append({"role": "user", "content": user_msg})
+        st.session_state.chat_messages.append({"role": "user", "text": user_msg})
+        reply, trace = run_chat(st.session_state.chat_history, api_key)
+        st.session_state.chat_history.append({"role": "assistant", "content": reply})
+        st.session_state.chat_messages.append({"role": "assistant", "text": reply})
+        st.session_state.chat_reply = reply
+    st.session_state.chat_trigger += 1
+    st.rerun()
+
+# === Inject JS to bridge chat UI with Streamlit ===
+messages_for_js = json.dumps(st.session_state.chat_messages, ensure_ascii=False)
+
+st.html(f"""
 <script>
-(function(){{
-  const API_KEY = "{api_key or ''}";
-  const API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions";
-  const MODEL = "glm-4-flash";
+(function() {{
   const BOT_AV = "data:image/png;base64,{BOT_B64}";
   const USER_AV = "data:image/png;base64,{USER_B64}";
   const panel = document.getElementById('chatPanel');
@@ -200,111 +264,124 @@ CHAT_HTML = f"""
   const chatInput = document.getElementById('chatInput');
   const sendBtn = document.getElementById('chatSendBtn');
 
-  let history = [];
-  let waiting = false;
-
-  askBtn.addEventListener('click', function(){{
+  // Open/close
+  askBtn.addEventListener('click', function() {{
     panel.classList.add('open');
     askBtn.classList.add('hidden');
     chatInput.focus();
   }});
-
-  closeBtn.addEventListener('click', function(){{
+  closeBtn.addEventListener('click', function() {{
     panel.classList.remove('open');
     askBtn.classList.remove('hidden');
   }});
 
-  function addMsg(role, text){{
+  // Render messages from backend
+  function renderMessages() {{
+    let msgs = [];
+    try {{
+      const stateArea = window.parent.document.querySelector(
+        'textarea[aria-label="chat_state"]'
+      );
+      if (stateArea && stateArea.value) {{
+        msgs = JSON.parse(stateArea.value);
+      }}
+    }} catch(e) {{}}
+
+    // Clear existing messages except the first welcome message
+    while (chatBody.children.length > 1) {{
+      chatBody.removeChild(chatBody.lastChild);
+    }}
+
+    // Add messages from backend (skip the welcome, it's already in HTML)
+    for (let i = 0; i < msgs.length; i++) {{
+      const m = msgs[i];
+      const div = document.createElement('div');
+      div.className = 'chatMsg ' + m.role;
+      const av = m.role === 'user' ? USER_AV : BOT_AV;
+      div.innerHTML = '<div class="avatar"><img src="'+av+'" alt=""></div>'
+        + '<div class="bubble">' + m.text.replace(/\\n/g, '<br>') + '</div>';
+      chatBody.appendChild(div);
+    }}
+    chatBody.scrollTop = chatBody.scrollHeight;
+  }}
+
+  // Send message: write to hidden Streamlit input and click hidden button
+  function sendMessage() {{
+    const text = chatInput.value.trim();
+    if (!text) return;
+
+    // Find the hidden Streamlit text input and button in the parent document
+    const parentDoc = window.parent.document;
+    const hiddenInput = parentDoc.querySelector('input[aria-label="chat_hidden_input"]');
+    const hiddenBtns = parentDoc.querySelectorAll('button');
+    let hiddenBtn = null;
+    for (let b of hiddenBtns) {{
+      if (b.textContent === 'Send' && b.offsetParent !== null) {{
+        hiddenBtn = b;
+        break;
+      }}
+    }}
+
+    if (hiddenInput && hiddenBtn) {{
+      // Set the value using React's internal setter
+      const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype, 'value'
+      ).set;
+      nativeInputValueSetter.call(hiddenInput, text);
+      hiddenInput.dispatchEvent(new Event('input', {{ bubbles: true }}));
+      // Click the button after a short delay to ensure value is set
+      setTimeout(function() {{ hiddenBtn.click(); }}, 100);
+    }}
+
+    // Show user message immediately
     const div = document.createElement('div');
-    div.className = 'chatMsg ' + role;
-    const av = role === 'user' ? USER_AV : BOT_AV;
-    div.innerHTML = '<div class="avatar"><img src="'+av+'" alt=""></div>'
-      + '<div class="bubble">'+text.replace(/\\n/g,'<br>')+'</div>';
+    div.className = 'chatMsg user';
+    div.innerHTML = '<div class="avatar"><img src="'+USER_AV+'" alt=""></div>'
+      + '<div class="bubble">' + text.replace(/\\n/g, '<br>') + '</div>';
     chatBody.appendChild(div);
     chatBody.scrollTop = chatBody.scrollHeight;
-    return div;
-  }}
 
-  async function send(){{
-    const text = chatInput.value.trim();
-    if(!text || waiting) return;
-    if(!API_KEY){{
-      addMsg('assistant','Chat is unavailable (no API key set).');
-      return;
-    }}
-    waiting = true;
-    sendBtn.disabled = true;
-    chatInput.value = '';
-    history.push({{role:'user',content:text}});
-    addMsg('user', text);
-    const botDiv = addMsg('assistant','');
-    botDiv.querySelector('.bubble').innerHTML = '<span class="chatTyping">Checking the guide…</span>';
-
-    try{{
-      const resp = await fetch(API_URL, {{
-        method:'POST',
-        headers:{{
-          'Content-Type':'application/json',
-          'Authorization':'Bearer '+API_KEY
-        }},
-        body: JSON.stringify({{
-          model: MODEL,
-          messages: [{{role:'system',content:'You are the RBO Cinema Guide assistant. Recommend productions, find screenings, answer questions about The Nutcracker and other RBO cinema broadcasts. Reply in plain English. Be concise (2-4 sentences). Today is December 2026 in the UK.'}}].concat(history),
-          temperature: 0.3,
-          max_tokens: 1024
-        }})
-      }});
-      const data = await resp.json();
-      const reply = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '(No reply received. Please try again.)';
-      history.push({{role:'assistant',content:reply}});
-      botDiv.querySelector('.bubble').innerHTML = reply.replace(/\\n/g,'<br>');
-    }}catch(e){{
-      botDiv.querySelector('.bubble').innerHTML = '(Connection error. Please try again shortly.)';
-    }}
+    // Show typing indicator
+    const typingDiv = document.createElement('div');
+    typingDiv.className = 'chatMsg assistant';
+    typingDiv.id = 'typingIndicator';
+    typingDiv.innerHTML = '<div class="avatar"><img src="'+BOT_AV+'" alt=""></div>'
+      + '<div class="bubble"><span class="chatTyping">Checking the guide…</span></div>';
+    chatBody.appendChild(typingDiv);
     chatBody.scrollTop = chatBody.scrollHeight;
-    waiting = false;
-    sendBtn.disabled = false;
+
+    chatInput.value = '';
   }}
 
-  sendBtn.addEventListener('click', send);
-  chatInput.addEventListener('keydown', function(e){{ if(e.key==='Enter') send(); }});
-
-  // === Resize iframe to browser viewport height ===
-  function resizeIframe(){{
-    try{{
-      const h = window.parent.innerHeight || window.innerHeight;
-      const iframes = window.parent.document.querySelectorAll('iframe');
-      for(let f of iframes){{
-        if(f.contentWindow === window){{
-          f.style.height = h + 'px';
-          f.setAttribute('height', h);
-          f.style.border = 'none';
-          f.style.width = '100%';
-          break;
-        }}
-      }}
-    }}catch(e){{
-      // Fallback: try to set body height
-      document.documentElement.style.height = '100vh';
-      document.body.style.height = '100vh';
-    }}
-  }}
-
-  window.addEventListener('load', function(){{
-    resizeIframe();
-    setTimeout(resizeIframe, 200);
-    setTimeout(resizeIframe, 800);
-    setTimeout(resizeIframe, 2000);
+  sendBtn.addEventListener('click', sendMessage);
+  chatInput.addEventListener('keydown', function(e) {{
+    if (e.key === 'Enter') sendMessage();
   }});
-  window.addEventListener('resize', resizeIframe);
-  setInterval(resizeIframe, 3000);
+
+  // Poll for new messages from backend
+  let lastMsgCount = 0;
+  setInterval(function() {{
+    let msgs = [];
+    try {{
+      const stateArea = window.parent.document.querySelector(
+        'textarea[aria-label="chat_state"]'
+      );
+      if (stateArea && stateArea.value) {{
+        msgs = JSON.parse(stateArea.value);
+      }}
+    }} catch(e) {{}}
+
+    if (msgs.length !== lastMsgCount) {{
+      lastMsgCount = msgs.length;
+      // Remove typing indicator if present
+      const typing = document.getElementById('typingIndicator');
+      if (typing) typing.remove();
+      renderMessages();
+    }}
+  }}, 500);
+
+  // Initial render
+  renderMessages();
 }})();
 </script>
-"""
-
-modified = desktop_html.replace("</style>", MOBILE_CSS + "\n</style>", 1)
-modified = modified.replace("</body>", CHAT_HTML + "\n</body>", 1)
-
-# scrolling=True so the iframe content scrolls internally,
-# height is a placeholder; JS will resize to viewport height
-components.html(modified, height=900, scrolling=True)
+""")
